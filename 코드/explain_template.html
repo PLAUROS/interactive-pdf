@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>움직이는 PDF · 짚어 보기</title>
+<style>
+:root{--card:var(--surface);--ink:var(--label);--sub:var(--label-2);--line:var(--sep);--blue:var(--accent);--hl:#ff9500}
+.ov,.pg{position:absolute;overflow:visible}.pg{left:0;top:0;width:100%;height:100%;pointer-events:none}
+.els{list-style:none;margin:0 -6px;padding:0}.els li{padding:6px 8px;border-radius:6px;cursor:default;display:flex;gap:8px;align-items:baseline;font-size:var(--t-body)}
+.els li:hover{background:var(--fill-3)}.els li.on{background:var(--accent-wash)}
+.els b{display:inline-block;min-width:22px;color:#c2410c;font-weight:var(--w-semi);font-variant-numeric:tabular-nums}
+.card{border-radius:var(--r-card);padding:12px;margin-top:10px;background:var(--raised);box-shadow:0 0 0 .5px var(--sep)}
+.card .nm{font-weight:var(--w-semi);margin-bottom:4px}
+.quote{margin-top:10px;font-size:var(--t-cap);line-height:1.5;color:var(--label-2);box-shadow:inset 2px 0 0 var(--hl);padding-left:10px}
+.badge{margin-left:6px;vertical-align:1px}.badge.ok{color:var(--ok);background:var(--ok-wash)}.badge.un{color:var(--label-2);background:var(--fill-3)}
+.dot{cursor:pointer}
+.tip{position:absolute;z-index:4;pointer-events:none;transform:translate(-50%,calc(-100% - 10px));padding:5px 10px;border-radius:8px;white-space:nowrap;
+  background:var(--material);-webkit-backdrop-filter:saturate(180%) blur(20px);backdrop-filter:saturate(180%) blur(20px);box-shadow:var(--float-shadow);
+  font-size:var(--t-body);font-weight:var(--w-med);color:var(--label);opacity:0;transition:opacity var(--t1) var(--ease)}
+.tip.on{opacity:1}
+.play{display:flex;gap:6px;align-items:center;margin:4px 0 2px}.play .btn.primary{flex:1}
+.prog{display:flex;gap:4px;margin:10px 0 0}.prog i{flex:1;height:3px;border-radius:2px;background:var(--fill-2);transition:background var(--t2) var(--ease)}.prog i.on{background:var(--accent)}
+.quote i,.card i{font-family:var(--math);font-style:italic}.quote sub,.quote sup{font-size:.72em;line-height:0}
+</style></head><body class="rp">
+<header><h1>그림 짚어 보기</h1><p>그림 위에 마우스를 올리면 그게 무엇인지 그 자리에서 보여요. 따라가기를 누르면 본문이 설명하는 순서대로 그림이 하나씩 드러나요.</p></header>
+<main id="main"></main>
+<script>
+const D = __DATA__, NS = 'http://www.w3.org/2000/svg';
+const S_ = (t, a, p) => { const e = document.createElementNS(NS, t); for (const k in a) e.setAttribute(k, a[k]); if (p) p.appendChild(e); return e; };
+const H = (t, c, p, h) => { const e = document.createElement(t); if (c) e.className = c; if (h != null) e.innerHTML = h; if (p) p.appendChild(e); return e; };
+const norm = s => String(s == null ? '' : s).replace(/\s+/g, '').toLowerCase();
+const esc = s => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;');
+
+const UPRIGHT = new Set(['sat', 'max', 'min', 'on', 'off', 'th', 'eq', 'in', 'out', 'forced', 'avg', 'rms', 'pp', 'ref']);   // word-like subscripts stay upright, as on the graph page
+const subHTML = x => esc(x).replace(/[A-Za-z]+|\d+/g, w => /\d/.test(w) || UPRIGHT.has(w) ? '<span class="up">' + w + '</span>' : w);
+function richHTML(s){ return esc(s).replace(/(^|[^A-Za-z0-9_])([A-Za-zα-ωΑ-Ω])_(\{[^}]+\}|[A-Za-z0-9α-ω]+)/g, (m, pre, b, sub) => pre + '<span class="sym"><i>' + b + '</i><sub>' + subHTML(sub.replace(/[{}]/g, '')) + '</sub></span>').replace(/\^(\{[^}]+\}|[A-Za-z0-9α-ω+\-−]+)/g, (m, x) => '<sup>' + x.replace(/[{}]/g, '') + '</sup>').replace(/(^|[\s(=])-(?=\d|\.\d)/g, '$1−'); }
+D.figs.forEach(F => {
+  const sec = H('section', null, document.getElementById('main'));
+  H('div', 'cap', sec, '<span>' + esc(F.src.replace(/\.pdf$/i, '')) + ', ' + F.page + '쪽' + (F.scanned ? ' · 스캔본(본문 대조 불가)' : '') + '</span>');
+  const row = H('div', 'row', sec), sheet = H('div', 'sheet', row), img = H('img', null, sheet), panel = H('div', 'panel', row);
+  img.src = 'data:image/webp;base64,' + F.page_img;
+  const [x0, y0, x1, y1] = F.rect, pw = F.page_w, ph = F.page_h;
+  const pg = S_('svg', {class: 'pg', viewBox: '0 0 ' + pw + ' ' + ph, preserveAspectRatio: 'none'}, sheet);   // quotes lit on the page
+  const ov = S_('svg', {class: 'ov', viewBox: '0 0 ' + F.W + ' ' + F.H, preserveAspectRatio: 'none'}, sheet);
+  ov.style.cssText = 'left:' + 100 * x0 / pw + '%;top:' + 100 * y0 / ph + '%;width:' + 100 * (x1 - x0) / pw + '%;height:' + 100 * (y1 - y0) / ph + '%';
+  const E = F.elements, order = E.filter(e => e.step != null).sort((a, b) => a.step - b.step).concat(E.filter(e => e.step == null));
+  const pad = Math.max(4, F.W / 150), r0 = Math.max(9, F.W / 70), mid = 'm' + Math.random().toString(36).slice(2);
+  // the paper outside what has been revealed is veiled; the veil is a mask, so overlapping element boxes stay whole
+  const defs = S_('defs', {}, ov), mk = S_('mask', {id: mid}, defs); S_('rect', {x: 0, y: 0, width: F.W, height: F.H, fill: '#fff'}, mk); const holes = S_('g', {}, mk);
+  const veil = S_('rect', {x: 0, y: 0, width: F.W, height: F.H, fill: 'rgba(255,255,255,0.78)', mask: 'url(#' + mid + ')', 'pointer-events': 'none', opacity: 0}, ov);
+  veil.style.transition = 'opacity .3s';
+  const ring = S_('rect', {fill: 'none', stroke: '#ff9500', 'stroke-width': Math.max(3, F.W / 260), rx: 6, opacity: 0}, ov); ring.style.transition = 'opacity .2s';
+  const gDots = S_('g', {}, ov), tip = H('div', 'tip', sheet);
+  const box = e => [e.px[0] - pad, e.px[1] - pad, e.px[2] - e.px[0] + 2 * pad, e.px[3] - e.px[1] + 2 * pad];
+  let k = -1, cur = null;                                                       // k < 0: exploring; k >= 0: following step k
+  E.forEach(e => { const [a, b] = e.px, g = S_('g', {class: 'dot'}, gDots), [x, y, w, h] = box(e);
+    S_('rect', {x, y, width: w, height: h, fill: 'rgba(0,0,0,0)'}, g);
+    S_('circle', {cx: a - pad, cy: b - pad, r: r0, fill: '#ff9500', stroke: '#fff', 'stroke-width': 2, class: 'num'}, g);
+    const t = S_('text', {x: a - pad, y: b - pad + r0 * 0.38, 'text-anchor': 'middle', 'font-size': r0 * 1.05, 'font-weight': 700, fill: '#fff', 'font-family': 'sans-serif', class: 'num'}, g); t.textContent = String(order.indexOf(e) + 1);
+    // explore: the name appears where the pointer is, no list to open
+    g.addEventListener('mouseenter', () => { if (k < 0) { show(e); hint(e); } });
+    g.addEventListener('mouseleave', () => { tip.classList.remove('on'); });
+    g.addEventListener('click', () => { if (k >= 0) { k = order.indexOf(e); step(); } else { show(e); hint(e); } }); });
+  function hint(e){ const sr = sheet.getBoundingClientRect(), orr = ov.getBoundingClientRect(), sx = orr.width / F.W, sy = orr.height / F.H;
+    tip.innerHTML = richHTML(e.name); tip.style.left = (orr.left - sr.left + (e.px[0] + e.px[2]) / 2 * sx) + 'px'; tip.style.top = (orr.top - sr.top + e.px[1] * sy) + 'px'; tip.classList.add('on'); }
+  panel.innerHTML = '<h3>이 그림</h3><div>' + richHTML(F.summary) + '</div>' +
+    '<div class="play" style="margin-top:14px"><button class="btn primary" data-k="play">본문 순서대로 따라가기</button></div>' +
+    '<div data-k="follow" style="display:none"><div class="prog" data-k="prog"></div>' +
+    '<div class="play" style="margin-top:10px"><button class="btn small" data-k="prev" aria-label="이전 단계">이전</button><span class="mut tnum" style="flex:1;text-align:center" data-k="pos"></span><button class="btn small" data-k="next" aria-label="다음 단계">다음</button><button class="btn small plain" data-k="stop">그만</button></div></div>' +
+    '<div data-k="card"></div><h3>요소</h3><ul class="els" data-k="list"></ul>' +
+    '<label class="chk"><input type="checkbox" data-k="nums" checked>번호 보이기</label>' +
+    '<div class="note">요소의 위치는 그림의 선에 맞췄고, 설명은 이 쪽의 본문을 바탕으로 했어요. ' + (F.scanned ? '이 쪽은 스캔본이라 인용 문장을 글자로 대조하지는 못했어요.' : '본문에서 찾은 문장은 쪽 위에 노랗게 표시돼요.') + ' 다시 확인해서 맞지 않는 요소는 뺐어요.</div>';
+  const q = s => panel.querySelector('[data-k="' + s + '"]');
+  q('list').innerHTML = order.map((e, i) => '<li data-i="' + E.indexOf(e) + '"><b>' + (i + 1) + '</b><span>' + richHTML(e.name) + '</span></li>').join('');
+  q('list').querySelectorAll('li').forEach(li => li.onclick = () => { const e = E[+li.dataset.i]; if (k >= 0) { k = order.indexOf(e); step(); } else show(e); });
+  q('prog').innerHTML = order.map(() => '<i></i>').join('');
+  function show(e){
+    cur = e; const [x, y, w, h] = box(e);
+    ring.setAttribute('x', x); ring.setAttribute('y', y); ring.setAttribute('width', w); ring.setAttribute('height', h); ring.setAttribute('opacity', 1);
+    pg.innerHTML = ''; (e.quote_rects || []).forEach(r => S_('rect', {x: r[0] - 1, y: r[1] - 1, width: r[2] - r[0] + 2, height: r[3] - r[1] + 2, rx: 1.5, fill: 'rgba(255,214,10,.42)', stroke: '#b45309', 'stroke-width': .6}, pg));
+    q('card').innerHTML = '<div class="card"><div class="nm">' + richHTML(e.name) + (e.label && !norm(e.name).includes(norm(e.label)) ? ' <span class="mut">(' + richHTML(e.label) + ')</span>' : '') + '</div><div>' + richHTML(e.explain) + '</div>' +
+      (e.quote ? '<div class="quote">' + (e.quote_html || esc(e.quote)) + (e.quote_checked ? '<span class="badge ok">본문에서 확인</span>' : '<span class="badge un">본문과 대조하지 못함</span>') + '</div>' : '<div class="mut" style="margin-top:6px">본문에 따로 설명이 없어 그림이 보여 주는 내용만 적었어요.</div>') + '</div>';
+    q('list').querySelectorAll('li').forEach(li => li.classList.toggle('on', E[+li.dataset.i] === e));
+  }
+  // follow: the figure is built up in the page's order; what has been explained stays visible, what is still to come waits under the veil
+  function step(){
+    holes.innerHTML = ''; order.slice(0, k + 1).forEach(e => { const [x, y, w, h] = box(e); S_('rect', {x, y, width: w, height: h, rx: 6, fill: '#000'}, holes); });
+    veil.setAttribute('opacity', 1); show(order[k]); tip.classList.remove('on');
+    q('pos').textContent = (k + 1) + ' / ' + order.length; q('prev').disabled = k <= 0; q('next').disabled = k >= order.length - 1;
+    q('prog').querySelectorAll('i').forEach((x, i) => x.classList.toggle('on', i <= k));
+  }
+  function clear(){ k = -1; ring.setAttribute('opacity', 0); veil.setAttribute('opacity', 0); pg.innerHTML = ''; tip.classList.remove('on');
+    q('follow').style.display = 'none'; q('play').parentElement.style.display = '';
+    q('card').innerHTML = '<div class="mut" style="margin-top:12px">그림 위에 마우스를 올려 보세요.</div>'; q('list').querySelectorAll('li').forEach(li => li.classList.remove('on')); }
+  q('play').onclick = () => { k = 0; q('follow').style.display = ''; q('play').parentElement.style.display = 'none'; step(); };
+  q('prev').onclick = () => { if (k > 0) { k--; step(); } }; q('next').onclick = () => { if (k < order.length - 1) { k++; step(); } }; q('stop').onclick = clear;
+  addEventListener('keydown', ev => { if (k < 0) return; if (ev.key === 'ArrowRight') q('next').onclick(); if (ev.key === 'ArrowLeft') q('prev').onclick(); if (ev.key === 'Escape') clear(); });
+  q('nums').onchange = ev => gDots.querySelectorAll('.num').forEach(x => x.style.display = ev.target.checked ? '' : 'none');
+  ov.addEventListener('mouseleave', () => { if (k < 0) { ring.setAttribute('opacity', 0); pg.innerHTML = ''; tip.classList.remove('on'); } });
+  clear();
+});
+</script></body></html>

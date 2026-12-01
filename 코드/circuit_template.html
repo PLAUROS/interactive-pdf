@@ -1,0 +1,498 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>움직이는 PDF · 회로</title>
+<style>
+:root{--card:var(--surface);--ink:var(--label);--sub:var(--label-2);--line:var(--sep);--blue:var(--accent)}
+.ov{position:absolute;overflow:visible}
+.sw{display:inline-flex;gap:6px;flex-wrap:wrap}.sw .btn{min-width:54px}
+
+
+text.lbl .mi{font-family:var(--math);font-style:italic;font-weight:500;font-size:1.14em}text.lbl .ms{font-family:var(--math);font-style:italic;font-weight:500;font-size:.8em}text.lbl .ms.up{font-style:normal}
+
+.ov line.fl{transition:opacity .35s cubic-bezier(.2,.8,.2,1),stroke-width .35s cubic-bezier(.2,.8,.2,1)}
+
+.nm{font-weight:var(--w-med)}.nm.bar,.sym .bar{text-decoration:overline;text-decoration-thickness:.07em;text-underline-offset:0}.op{margin:0 .22em;font-family:var(--font)}.op-dot{display:inline-block;width:.1em}.sw{display:flex;gap:6px;flex-wrap:wrap}.sw .btn{min-width:64px;font-variant-numeric:tabular-nums}.sw .btn b,.outs b{font-weight:var(--w-semi)}.sw .btn.on{background:#e66100;color:#fff;box-shadow:none}.sw .btn.on .sym{color:#fff}.outs{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:var(--t-call)}.outs .o{transition:color .3s}.outs .o.hi1 b{color:#c2410c}
+.ov line{transition:stroke .28s cubic-bezier(.2,.8,.2,1),stroke-width .28s cubic-bezier(.2,.8,.2,1),opacity .28s}
+.ov text.chip{font-family:var(--font);font-weight:var(--w-semi);font-variant-numeric:tabular-nums}
+.ov text.chip .mi{font-family:var(--math);font-style:italic;font-weight:500;font-size:1.14em}.ov text.chip .ms{font-family:var(--math);font-style:italic;font-weight:500;font-size:.8em}.ov text.chip .ms.up{font-style:normal}
+.vscale{display:flex;align-items:center;gap:8px;margin:6px 0 2px;font-size:var(--t-call);color:var(--label-2)}.vscale i{flex:0 0 120px;height:8px;border-radius:4px;background:linear-gradient(90deg,#1f6fd1,#9aa1a9 33%,#f5b301 66%,#e8590c)}
+
+text.lbl .sig{font-size:.86em;font-weight:500;fill:#6e6e73}
+</style></head><body class="rp">
+<header><h1>원래 그림 위에서 회로 보기</h1><p>전류가 선 안에서 흐르고, 선 뒤의 색이 전압이에요. 선을 가리키면 그 자리의 전압과 전류가 떠요. 오른쪽에서 책의 풀이를 한 단계씩 따라가 볼 수 있어요.</p></header>
+<main id="main"></main>
+<script>
+const D = __DATA__, NS = 'http://www.w3.org/2000/svg';
+const S_ = (t, a, p) => { const e = document.createElementNS(NS, t); for (const k in a) e.setAttribute(k, a[k]); if (p) p.appendChild(e); return e; };
+const H = (t, c, p, h) => { const e = document.createElement(t); if (c) e.className = c; if (h != null) e.innerHTML = h; if (p) p.appendChild(e); return e; };
+const esc = s => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;');
+const PFX = [[1e9, 'G'], [1e6, 'M'], [1e3, 'k'], [1, ''], [1e-3, 'm'], [1e-6, 'μ'], [1e-9, 'n']];
+const eng = (v, u) => { if (!isFinite(v)) return '-'; const a = Math.abs(v), T = '\u00a0'; if (a < 1e-12) return '0' + T + u; let r = null; for (const [f, p] of PFX) if (a >= f * (u === 'V' && f === 1 ? 0.0995 : 0.9995)) { /* 0.7 V as books write it, not 700 mV */ r = (+(v / f).toPrecision(4)) + T + p + u; break; }
+  return (r || v.toExponential(2) + T + u).replace(/^-/, '\u2212'); };
+// ---------------------------------------------------------------- symbols set as a textbook sets them (2026-11-29): the quantity in serif italic,
+// its subscript smaller and lowered, digits and units upright, a true minus sign, a thin space between number and unit
+const GK = {alpha: 'α', beta: 'β', gamma: 'γ', delta: 'δ', pi: 'π', mu: 'μ', omega: 'ω', Omega: 'Ω', tau: 'τ', theta: 'θ', phi: 'φ', lambda: 'λ'};
+function symParse(s){ s = String(s == null ? '' : s).trim().replace(/\\?(alpha|beta|gamma|delta|pi|mu|omega|Omega|tau|theta|phi|lambda)\b/g, (m, g) => GK[g]);
+  const m = s.match(/^([A-Za-zα-ωΑ-Ω])_\{?([A-Za-z0-9α-ωΑ-Ω,]+)\}?$/) || s.match(/^([VIRvigr])([A-Za-z0-9α-ω]{1,3})$/);
+  if (m) return {b: m[1], s: m[2]};
+  return /^[A-Za-zα-ωΑ-Ω]$/.test(s) ? {b: s, s: ''} : null; }
+const UPRIGHT = new Set(['sat', 'max', 'min', 'on', 'off', 'th', 'eq', 'in', 'out', 'forced', 'avg', 'rms', 'pp', 'ref']);   // word-like subscripts stay upright, as on the graph page
+const subHTML = x => esc(x).replace(/[A-Za-z]+|\d+/g, w => /\d/.test(w) || UPRIGHT.has(w) ? '<span class="up">' + w + '</span>' : w);
+function symHTML(s){ const parts = String(s == null ? '' : s).split('/');
+  if (parts.length === 2 && parts.every(symParse)) return symHTML(parts[0]) + '<span class="sym-op">/</span>' + symHTML(parts[1]);
+  const p = symParse(s); if (!p) return richHTML(s);
+  return '<span class="sym"><i>' + esc(p.b) + '</i>' + (p.s ? '<sub>' + subHTML(p.s) + '</sub>' : '') + '</span>'; }
+// running text with X_y written in it (titles, printed answers): each X_y set as a symbol, minus signs made true
+function richHTML(s){ return esc(s).replace(/(^|[^A-Za-z0-9_])([A-Za-zα-ωΑ-Ω])_(\{[^}]+\}|[A-Za-z0-9α-ω]+)/g, (m, pre, b, sub) => pre + '<span class="sym"><i>' + b + '</i><sub>' + subHTML(sub.replace(/[{}]/g, '')) + '</sub></span>')
+  .replace(/(^|[\s(=])-(?=\d|\.\d)/g, '$1−'); }
+
+// logic names and expressions as a digital-logic text sets them: one-letter variables in italic with upright subscript digits (I0 -> I with 0
+// below), complements with a bar (Qn, Q', ~Q), named signals such as CLK or Reset upright, products as a raised dot, XOR as a circled plus
+const LWORDS = /^(CLK|CLR|CLEAR|PRE|PRESET|EN|ENABLE|RST|RESET|Reset|Data|Clock|SET|Set|Enable|Load|LOAD|Cin|Cout|Sum|Carry)$/;
+function sigHTML(n, known){ n = String(n == null ? '' : n); let bar = false, m;
+  if ((m = /^(?:~|!)(.+)$/.exec(n)) || (m = /^(.+?)'$/.exec(n))) { bar = true; n = m[1]; }
+  else if ((m = /^([A-Za-z]\d*)(?:_?bar|_?n|_b|_N)$/.exec(n)) && !(known && known.has(n))) { bar = true; n = m[1]; }
+  else if ((m = /^([A-Za-z]\d*)(?:_?bar|n)$/.exec(n)) && n.length <= 4 && !/^(En|In|On|Cn)$/.test(n)) { bar = true; n = m[1]; }
+  else if ((m = /^n_?([A-Z]\d*)$/.exec(n))) { bar = true; n = m[1]; }
+  m = /^([A-Za-z])_?(\d+)?$/.exec(n);
+  if (!m) return '<span class="nm' + (bar ? ' bar' : '') + '">' + esc(n) + '</span>';                // CLK, Reset, Data: a name, set like the figure's own labels
+  const body = '<i>' + m[1] + '</i>' + (m[2] ? '<sub><span class="up">' + m[2] + '</span></sub>' : '');
+  return '<span class="sym">' + (bar ? '<span class="bar">' + body + '</span>' : body) + '</span>'; }
+function exprHTML(s, known){ s = String(s == null ? '' : s).trim();
+  if (/^\{.*\}$/.test(s)) { try { const o = JSON.parse(s); return Object.keys(o).map(k => sigHTML(k, known) + ' = ' + o[k]).join(', '); } catch (e) {} }
+  const out = []; const re = /([~!]?)([A-Za-z]+\d*)('?)|(\d+)|(\s+)|(.)/g; let m;
+  while ((m = re.exec(s))) {
+    if (m[2]) { let w = m[2]; const pre = m[1], post = m[3];
+      // AB written side by side is A times B, unless AB is a name in this figure or a known signal word
+      const parts = (known && known.has(w)) || LWORDS.test(w) || /^[A-Za-z]\d*$/.test(w) || !/^[A-Za-z]{2,4}$/.test(w) || /[a-z]/.test(w) && /[A-Z]/.test(w) ? [w] : w.split('');
+      parts.forEach((q, i) => { if (i) out.push('<span class="op-dot"></span>'); out.push(sigHTML((i === 0 && pre ? '~' : '') + q + (i === parts.length - 1 && post ? "'" : ''), known)); }); }
+    else if (m[4]) out.push('<span class="up">' + m[4] + '</span>');
+    else if (m[5]) out.push(' ');
+    else { const c = m[6]; out.push(c === '*' || c === '&' || c === '·' ? '<span class="op">·</span>' : c === '|' || c === '+' ? '<span class="op">+</span>' : c === '^' ? '<span class="op">⊕</span>' : c === '=' ? '<span class="op">=</span>' : esc(c)); } }
+  return out.join('').replace(/\s+(<span class="op">)/g, '$1').replace(/(<span class="op">[^<]*<\/span>)\s+/g, '$1'); }
+// a label on the figure: symbol in tspans (italic base, lowered subscript), then the value upright
+function setLabel(t, sym, val, sig){ while (t.firstChild) t.removeChild(t.firstChild); if (!sym && !val) return;
+  const ts = (txt, a) => { const e = S_('tspan', a || {}, t); e.textContent = txt; return e; }, p = sym ? symParse(sym) : null;
+  if (p) { ts(p.b, {class: 'mi'}); if (p.s) { ts(p.s, {class: 'ms' + (UPRIGHT.has(p.s) ? ' up' : ''), dy: '.3em'}); ts(' ', {dy: '-.216em'}); } else ts(' '); }
+  else if (sym) ts(sym + ' ');
+  if (val) ts(val);
+  if (sig) ts('\u2002~' + sig, {class: 'sig'}); }
+
+// ---------------------------------------------------------------- complex numbers and modified nodal analysis (as circuit_solve.py)
+const C = (re, im) => ({re, im: im || 0}), cadd = (a, b) => C(a.re + b.re, a.im + b.im), csub = (a, b) => C(a.re - b.re, a.im - b.im),
+  cmul = (a, b) => C(a.re * b.re - a.im * b.im, a.re * b.im + a.im * b.re), cdiv = (a, b) => { const d = b.re * b.re + b.im * b.im; return C((a.re * b.re + a.im * b.im) / d, (a.im * b.re - a.re * b.im) / d); },
+  cabs = a => Math.hypot(a.re, a.im), cs = (a, k) => C(a.re * k, a.im * k);
+function solve(E, ground, w){
+  const nets = [...new Set(E.flatMap(e => e.n))].filter(n => n !== ground).sort(), idx = {}; nets.forEach((n, i) => idx[n] = i); const N = nets.length;
+  const br = E.filter(e => ['voltage_source', 'vcvs', 'ccvs', 'wire'].includes(e.type) || (e.type === 'inductor' && !w)), bidx = {}; br.forEach((e, k) => bidx[e.name] = N + k); const M = N + br.length;
+  const A = Array.from({length: M}, () => Array.from({length: M}, () => C(0))), b = Array.from({length: M}, () => C(0));
+  const g = n => n in idx ? idx[n] : null;
+  const adm = e => e.type === 'resistor' ? C(1 / e.v) : e.type === 'capacitor' ? C(0, w * e.v) : e.type === 'inductor' ? cdiv(C(1), C(0, w * e.v)) : e.type === 'switch' ? C(e.v ? 1e9 : 1e-12) : null;
+  const add = (i, j, z) => { if (i !== null && j !== null) A[i][j] = cadd(A[i][j], z); };
+  const curRow = name => { const e = E.find(x => x.name === name), r = Array.from({length: M}, () => C(0)); if (name in bidx) { r[bidx[name]] = C(1); return r; } const y = adm(e), a = g(e.n[0]), c = g(e.n[1]); if (a !== null) r[a] = cadd(r[a], y); if (c !== null) r[c] = csub(r[c], y); return r; };
+  for (const e of E) { const a = g(e.n[0]), c = g(e.n[1]), t = e.type;
+    if (['resistor', 'capacitor', 'switch'].includes(t) || (t === 'inductor' && w)) { const y = adm(e); add(a, a, y); add(c, c, y); add(a, c, cs(y, -1)); add(c, a, cs(y, -1)); }
+    else if (t === 'current_source') { if (a !== null) b[a] = csub(b[a], e.cv); if (c !== null) b[c] = cadd(b[c], e.cv); }
+    else if (e.name in bidx) { const k = bidx[e.name]; if (a !== null) { A[a][k] = cadd(A[a][k], C(1)); A[k][a] = cadd(A[k][a], C(1)); } if (c !== null) { A[c][k] = csub(A[c][k], C(1)); A[k][c] = csub(A[k][c], C(1)); }
+      if (t === 'voltage_source') b[k] = e.cv;
+      else if (t === 'vcvs') { const p = g(e.ctrl.plus), m = g(e.ctrl.minus); if (p !== null) A[k][p] = csub(A[k][p], C(e.v)); if (m !== null) A[k][m] = cadd(A[k][m], C(e.v)); }
+      else if (t === 'ccvs') { const r = curRow(e.ctrl.through); for (let j = 0; j < M; j++) A[k][j] = csub(A[k][j], cs(r[j], e.v)); } }
+    else if (t === 'vccs') { const p = g(e.ctrl.plus), m = g(e.ctrl.minus); for (const [nd, s] of [[a, 1], [c, -1]]) { if (nd === null) continue; if (p !== null) A[nd][p] = cadd(A[nd][p], C(s * e.v)); if (m !== null) A[nd][m] = csub(A[nd][m], C(s * e.v)); } }
+    else if (t === 'cccs') { const r = curRow(e.ctrl.through); for (const [nd, s] of [[a, 1], [c, -1]]) if (nd !== null) for (let j = 0; j < M; j++) A[nd][j] = cadd(A[nd][j], cs(r[j], s * e.v)); } }
+  // Gaussian elimination with partial pivoting
+  for (let i = 0; i < M; i++) { let p = i; for (let r = i + 1; r < M; r++) if (cabs(A[r][i]) > cabs(A[p][i])) p = r; if (cabs(A[p][i]) < 1e-15) return null;
+    [A[i], A[p]] = [A[p], A[i]]; [b[i], b[p]] = [b[p], b[i]];
+    for (let r = i + 1; r < M; r++) { const f = cdiv(A[r][i], A[i][i]); if (cabs(f) === 0) continue; for (let j = i; j < M; j++) A[r][j] = csub(A[r][j], cmul(f, A[i][j])); b[r] = csub(b[r], cmul(f, b[i])); } }
+  const x = Array(M); for (let i = M - 1; i >= 0; i--) { let s = b[i]; for (let j = i + 1; j < M; j++) s = csub(s, cmul(A[i][j], x[j])); x[i] = cdiv(s, A[i][i]); }
+  const V = {}; nets.forEach((n, i) => V[n] = x[i]); V[ground] = C(0); const I = {};
+  for (const e of E) { if (e.name in bidx) I[e.name] = x[bidx[e.name]]; else if (e.type === 'current_source') I[e.name] = e.cv;
+    else if (e.type === 'vccs') I[e.name] = cs(csub(V[e.ctrl.plus], V[e.ctrl.minus]), e.v);
+    else if (e.type === 'cccs') { const r = curRow(e.ctrl.through); let s = C(0); for (let j = 0; j < M; j++) s = cadd(s, cmul(r[j], x[j])); I[e.name] = cs(s, e.v); }
+    else I[e.name] = cmul(csub(V[e.n[0]], V[e.n[1]]), adm(e)); }
+  return {V, I};
+}
+// ---------------------------------------------------------------- logic
+const OPS = {and: v => +v.every(Boolean), or: v => +v.some(Boolean), not: v => 1 - v[0], buffer: v => v[0], nand: v => 1 - v.every(Boolean), nor: v => 1 - v.some(Boolean), xor: v => v.reduce((a, b) => a + b, 0) % 2, xnor: v => 1 - v.reduce((a, b) => a + b, 0) % 2};
+function logicEval(G, inputs){ const v = Object.assign({}, inputs); for (const g of G) v[g.out] = OPS[g.op](g.ins.map(n => v[n] || 0)); return v; }
+// ---------------------------------------------------------------- one figure
+// node voltage: a diverging orange - grey - blue scale (colour-blind safe, research_notes/UI 디자인); grey at ground, amber then orange
+// above it, blue below (2026-11-29: amber in the middle so that two voltages a few volts apart look apart)
+const mixc = (a, b, t) => 'rgb(' + a.map((x, i) => Math.round(x + (b[i] - x) * t)).join(',') + ')';
+const volt = (v, vmax) => { const t = Math.max(-1, Math.min(1, v / (vmax || 1)));
+  if (t < 0) return mixc([154, 161, 169], [31, 111, 209], -t);
+  return t < .5 ? mixc([154, 161, 169], [245, 179, 1], t / .5) : mixc([245, 179, 1], [232, 89, 12], (t - .5) / .5); };
+D.figs.forEach(F => {
+  const sec = H('section', null, document.getElementById('main'));
+  H('div', 'cap', sec, '<h2>' + richHTML(F.title) + '</h2><span>' + esc(F.src.replace(/\.pdf$/i, '')) + ', ' + F.page + '쪽</span>');
+  const row = H('div', 'row', sec), sheet = H('div', 'sheet', row), img = H('img', null, sheet), panel = H('div', 'panel', row);
+  img.src = 'data:image/webp;base64,' + F.page_img;
+  const [x0, y0, x1, y1] = F.rect, ov = S_('svg', {class: 'ov', viewBox: '0 0 ' + F.W + ' ' + F.H, preserveAspectRatio: 'none'}, sheet);
+  ov.style.cssText = 'left:' + 100 * x0 / F.page_w + '%;top:' + 100 * y0 / F.page_h + '%;width:' + 100 * (x1 - x0) / F.page_w + '%;height:' + 100 * (y1 - y0) / F.page_h + '%';
+  const sw = Math.max(3, F.stroke * 1.6), gNet = S_('g', {}, ov), gLab = S_('g', {}, ov);
+  const segEls = F.segs.map(s => S_('line', {x1: s.p[0], y1: s.p[1], x2: s.p[2], y2: s.p[3], stroke: '#999', 'stroke-width': sw, 'stroke-linecap': 'round', opacity: .8}, gNet));
+  const fs = Math.max(13, F.W / 45);
+  const netLab = {};
+  for (const n of Object.keys(F.netpos)) { const [x, y] = F.netpos[n]; netLab[n] = S_('text', {x, y: y - sw - 3, class: 'lbl', 'font-size': '1em', fill: '#1d1d1f'}, gLab); }
+  const partLab = {};
+  for (const p of F.parts) { const [a, b, c, d] = p.box; partLab[p.name] = S_('text', {x: (a + c) / 2, y: d + fs + 2, class: 'lbl', 'font-size': '.92em', fill: '#0050a0', 'text-anchor': 'middle'}, gLab); }
+  if (F.kind === 'analog') {
+    const E = F.netlist.map(e => Object.assign({}, e, {v: e.value, cv: e.phasor ? C(e.phasor[0], e.phasor[1]) : C(e.value)})), base = E.map(e => e.v), w = F.omega || 0;
+    let h = '<h3>값 바꾸기</h3>';
+    E.forEach((e, i) => { if (['vcvs', 'vccs', 'ccvs', 'cccs', 'wire'].includes(e.type)) return; h += '<div class="ctl"><label><span>' + esc(e.name) + ' <span class="mut">(' + (e.assumed ? '예시 값' : esc(e.printed || '')) + ')</span></span><b data-v="' + i + '"></b></label><input type="range" data-i="' + i + '" min="-1" max="1" step="0.01" value="0"></div>'; });
+    h += '<div class="mut">가운데가 책의 값이고, 양 끝은 그 10분의 1과 10배예요.</div><button class="btn" data-k="reset" style="margin-top:6px">책의 값으로</button>';
+    h += '<h3>묻는 값</h3><div data-k="asked"></div><h3>노드 전압</h3><table data-k="vt"></table><h3>소자 전류</h3><table data-k="it"></table>';
+    h += '<div class="note">선의 색은 전압이에요. 빨강일수록 높은 전압, 파랑일수록 낮은 전압, 회색은 기준(접지). ' + (w ? '교류는 크기(진폭)로 칠하고, 표에는 크기와 위상을 함께 적어요. ' : '') + '회로는 그림에서 읽은 대로이고, 이렇게 확인했어요. ' + esc(F.checked) + '</div>';
+    panel.innerHTML = h; const q = k => panel.querySelector('[data-k="' + k + '"]');
+    const unit = t => t === 'resistor' ? 'Ω' : t === 'capacitor' ? 'F' : t === 'inductor' ? 'H' : t === 'voltage_source' ? 'V' : t === 'current_source' ? 'A' : '';
+    function run(){
+      E.forEach((e, i) => { const s = panel.querySelector('[data-i="' + i + '"]'); if (!s) return; const f = Math.pow(10, +s.value); e.v = base[i] * f; e.cv = cs(e.phasor ? C(e.phasor[0], e.phasor[1]) : C(base[i]), f); panel.querySelector('[data-v="' + i + '"]').textContent = eng(e.v, unit(e.type)); });
+      const r = solve(E, F.ground, w);
+      if (!r) { q('vt').innerHTML = '<tr><td class="bad">이 값에서는 회로를 풀 수 없어요.</td></tr>'; return; }
+      const mags = Object.values(r.V).map(cabs), vmax = Math.max(...mags, 1e-9);
+      F.segs.forEach((s, k) => { const v = r.V[s.net]; segEls[k].setAttribute('stroke', v ? (s.net === F.ground ? '#9a9a9a' : volt(w ? cabs(v) : v.re, vmax)) : '#999'); });
+      for (const n in netLab) { const v = r.V[n]; netLab[n].textContent = v ? (w ? eng(cabs(v), 'V') + '∠' + (Math.atan2(v.im, v.re) * 180 / Math.PI).toFixed(0) + '°' : eng(v.re, 'V')) : ''; }
+      for (const e of E) { const z = r.I[e.name], el = partLab[e.name]; if (el) setLabel(el, z ? 'I' : null, z ? '= ' + (w ? eng(cabs(z), 'A') : eng(z.re, 'A')) : ''); }
+      q('vt').innerHTML = Object.keys(r.V).sort().map(n => '<tr><td>' + esc(n) + (n === F.ground ? ' (기준)' : '') + '</td><td class="n">' + (w ? eng(cabs(r.V[n]), 'V') + ' ∠' + (Math.atan2(r.V[n].im, r.V[n].re) * 180 / Math.PI).toFixed(1) + '°' : eng(r.V[n].re, 'V')) + '</td></tr>').join('');
+      q('it').innerHTML = E.map(e => '<tr><td>' + symHTML(e.name) + '</td><td class="n">' + (w ? eng(cabs(r.I[e.name]), 'A') : eng(r.I[e.name].re, 'A')) + '</td></tr>').join('');
+      q('asked').innerHTML = (F.asked || []).map(a => { let v = null; try { if (a.plus && a.minus) v = csub(r.V[a.plus], r.V[a.minus]); else if (a.through) v = r.I[(E.find(e => e.name === a.through || e.tag === a.through) || {}).name]; } catch (e) {}
+        const pr = (F.printed || []).find(p => p.symbol === a.symbol); const val = v ? (w ? eng(cabs(v), a.what === 'current' ? 'A' : 'V') : eng(v.re, a.what === 'current' ? 'A' : 'V')) : '-';
+        return '<div><b>' + symHTML(a.symbol) + '</b> = ' + val + (pr ? ' <span class="mut">(책: ' + richHTML(pr.value) + ')</span>' : '') + '</div>'; }).join('') || '<div class="mut">그림이 묻는 값이 없어요.</div>';
+    }
+    panel.querySelectorAll('input[type=range]').forEach(s => s.oninput = run); q('reset').onclick = () => { panel.querySelectorAll('input[type=range]').forEach(s => s.value = 0); run(); }; run();
+  } else if (F.kind === 'spice') {
+    // values computed by ngspice on the server: at the book's values, and for each slider at a few multiples of its value
+    const cv = x => x == null ? null : Array.isArray(x) ? C(x[0], x[1]) : C(x);
+    const fmt = (x, u, ac) => { const z = cv(x); if (!z) return '-'; return ac || Math.abs(z.im) > 1e-15 ? eng(cabs(z), u) + ' ∠' + (Math.atan2(z.im, z.re) * 180 / Math.PI).toFixed(1) + '°' : eng(z.re, u); };
+    const unitOf = e => /^v\(/i.test(e) && !e.includes('/') ? 'V' : /^-?i\(|@\w+\[i/i.test(e) ? 'A' : '';
+    const st = F.circuits.map(() => ({k: null, s: null})); let act = 0;
+    let h = '';
+    F.circuits.forEach((c, ci) => {
+      h += '<h3 data-c="' + ci + '" style="cursor:pointer">' + richHTML(c.title) + (c.panel ? ' <span class="mut">' + esc(c.panel) + '</span>' : '') + '</h3>';
+      c.knobs.forEach((k, ki) => { h += '<div class="ctl"><label><span>' + symHTML(k.name) + (k.assumed ? ' <span class="mut">(예시 값)</span>' : '') + '</span><b data-v="' + ci + '_' + ki + '"></b></label><input type="range" data-c="' + ci + '" data-k="' + ki + '" min="0" max="' + (k.values.length - 1) + '" step="1" value="' + k.mid + '"></div>'; });
+      h += '<div data-k="tab' + ci + '"></div>';
+    });
+    h += '<button class="btn" data-k="reset" style="margin-top:6px">책의 값으로</button>';
+    h += '<div class="note">한 번에 한 값만 바꿔요. 다른 값은 책의 값으로 돌아가요. 계산은 미리 해 두었어요. 선의 색은 전압이에요. 빨강일수록 높은 전압, 파랑일수록 낮은 전압, 회색은 접지. ' +
+      (F.circuits.some(c => c.explore) ? '값을 바꾸면 실제 소자 모형(포화·차단을 아는 모형)으로 계산해서, 책의 값에서도 책의 단순 모형과 조금 다를 수 있어요. ' : '') + '회로는 그림에서 읽은 대로이고, 이렇게 확인했어요. ' + esc(F.checked) + '</div>';
+    h += F.circuits.map(c => '<details style="margin-top:8px"><summary class="mut">' + richHTML(c.title) + ' 넷리스트(SPICE)</summary><pre style="font-size:11.5px;white-space:pre-wrap">' + esc(c.netlist) + '</pre></details>').join('');
+    panel.innerHTML = h;
+    const shownNet = {}; F.circuits.forEach(c => { const seen = {}; Object.keys(c.netnode).sort().forEach(n => { const nd = c.netnode[n]; if (!(nd in seen) && n in F.netpos) { seen[nd] = 1; shownNet[n] = 1; } }); });
+    function vals(ci){ const c = F.circuits[ci], s = st[ci]; return s.k == null || s.s === c.knobs[s.k].mid ? c.base : c.knobs[s.k].runs[s.s]; }
+    function run(){
+      const c = F.circuits[act], V = vals(act);
+      const mags = c.nodes.map(n => cv(V['v(' + n + ')'])).filter(Boolean).map(z => c.ac ? cabs(z) : z.re), vmax = Math.max(...mags.map(Math.abs), 1e-9);
+      F.segs.forEach((s, k) => { const nd = c.netnode[s.net]; let col = '#ccc';
+        if (nd === '0') col = '#9a9a9a'; else if (nd) { const z = cv(V['v(' + nd + ')']); col = z ? volt(c.ac ? cabs(z) : z.re, vmax) : '#999'; }
+        segEls[k].setAttribute('stroke', col); segEls[k].setAttribute('opacity', nd ? .85 : .35); });
+      for (const n in netLab) { const nd = c.netnode[n]; netLab[n].textContent = nd && nd !== '0' && shownNet[n] ? fmt(V['v(' + nd + ')'], 'V', c.ac) : ''; }
+      F.circuits.forEach((c2, ci) => { const V2 = vals(ci);
+        c2.knobs.forEach((k, ki) => { const s = panel.querySelector('input[data-c="' + ci + '"][data-k="' + ki + '"]'); panel.querySelector('[data-v="' + ci + '_' + ki + '"]').textContent = eng(k.values[+s.value], k.unit); });
+        let t = '<table>';
+        if (c2.printed.length) t += '<tr><th>책의 값</th><th>책</th><th class="n">계산</th></tr>' + c2.printed.map(p => '<tr><td>' + symHTML(p.symbol) + '</td><td>' + richHTML(p.printed) + (st[ci].k == null ? (p.match === true ? ' <span class="ok">일치</span>' : p.match === false ? ' <span class="bad">다름</span>' : ' <span class="mut">대조 안 함</span>') : '') + '</td><td class="n">' + fmt(V2[p.expr], unitOf(p.expr), c2.ac) + '</td></tr>').join('');
+        if (c2.asked.length) t += '<tr><th colspan="2">묻는 값</th><th></th></tr>' + c2.asked.map(a => '<tr><td colspan="2">' + symHTML(a.symbol) + '</td><td class="n">' + fmt(V2[a.expr], unitOf(a.expr), c2.ac) + '</td></tr>').join('');
+        t += '<tr><th colspan="2">노드 전압</th><th></th></tr>' + c2.nodes.map(n => '<tr><td colspan="2">' + esc(n) + '</td><td class="n">' + fmt(V2['v(' + n + ')'], 'V', c2.ac) + '</td></tr>').join('') + '</table>';
+        panel.querySelector('[data-k="tab' + ci + '"]').innerHTML = t; });
+    }
+    panel.querySelectorAll('input[type=range]').forEach(s => s.oninput = () => { const ci = +s.dataset.c, ki = +s.dataset.k; act = ci;
+      panel.querySelectorAll('input[data-c="' + ci + '"]').forEach(o => { if (o !== s) o.value = F.circuits[ci].knobs[+o.dataset.k].mid; });
+      st[ci] = {k: ki, s: +s.value}; run(); });
+    panel.querySelectorAll('h3[data-c]').forEach(e => e.onclick = () => { act = +e.dataset.c; run(); });
+    panel.querySelector('[data-k="reset"]').onclick = () => { panel.querySelectorAll('input[type=range]').forEach(s => s.value = F.circuits[+s.dataset.c].knobs[+s.dataset.k].mid); st.forEach((_, i) => st[i] = {k: null, s: null}); run(); };
+    run();
+  } else if (F.kind === 'flow') {
+    // currents flowing in the drawn wires (circuit_flow.py). Redesigned 2026-11-29 from what simulators and teaching studies do
+    // (Falstad's voltage colours, PhET's finding that moving charge adds no understanding by itself, Mayer's signalling and
+    // contiguity): the printed wire stays black; the node voltage is a halo behind it (multiply, so the ink keeps its colour); the
+    // current is light dashes running inside the ink, faster for a larger current; the values appear where the student points
+    // (the node lights up), and only the values the book asks for stay on the figure. All values can still be shown at once.
+    segEls.forEach(l => l.setAttribute('opacity', 0)); Object.values(netLab).forEach(t => t.textContent = '');
+    // the figure enlarged in its place (the page around it stays, cut at the sheet's edge); a button shows the whole page again
+    const inner = H('div', null, null); inner.style.cssText = 'position:relative;transform-origin:0 0'; sheet.insertBefore(inner, img); inner.appendChild(img); inner.appendChild(ov);
+    const mx = 0.06 * (x1 - x0), my = 0.06 * (y1 - y0), zx0 = Math.max(0, x0 - mx), zy0 = Math.max(0, y0 - my), zx1 = Math.min(pw0(), x1 + mx), zy1 = Math.min(ph0(), y1 + my);
+    function pw0(){ return F.page_w; } function ph0(){ return F.page_h; }
+    let zoomed = true;
+    function fit(){ const W_ = sheet.clientWidth;
+      if (zoomed) { const s = (F.page_w / (zx1 - zx0)); inner.style.width = W_ * s + 'px'; inner.style.transform = 'translate(' + (-zx0 / F.page_w * W_ * s) + 'px,' + (-zy0 / F.page_h * W_ * s * F.page_h / F.page_w * 1) + 'px)'; sheet.style.height = (W_ * (zy1 - zy0) / (zx1 - zx0)) + 'px'; }
+      else { inner.style.width = '100%'; inner.style.transform = ''; sheet.style.height = ''; } sizeLabels(); }
+    const zb = H('button', 'btn small float', null, '쪽 전체 보기'); zb.style.cssText = 'position:absolute;right:10px;top:10px;z-index:3';
+    sheet.appendChild(zb); zb.onclick = () => { zoomed = !zoomed; zb.textContent = zoomed ? '쪽 전체 보기' : '그림 확대'; fit(); };
+    window.addEventListener('resize', fit); img.addEventListener('load', fit); setTimeout(fit, 0);
+    const cz = x => x == null ? null : C(x[0], x[1]);
+    const fmtV = (x, u, ac) => { const z = cz(x); if (!z) return '-'; return ac ? eng(cabs(z), u) + ' ∠' + (Math.atan2(z.im, z.re) * 180 / Math.PI).toFixed(0) + '°' : eng(z.re, u); };
+    const fmtI = (x, ac) => { const z = cz(x); if (!z) return '-'; return ac ? eng(cabs(z), 'A') + ' ∠' + (Math.atan2(z.im, z.re) * 180 / Math.PI).toFixed(0) + '°' : eng(Math.abs(z.re), 'A'); };
+    const unitOf = s => /^[vV]/.test(s || '') ? 'V' : /^[iI]/.test(s || '') ? 'A' : '';
+    // (2026-11-30) a book value as computed from its own expression in the state shown, with the unit the expression measures
+    const fmtQ = (x, u, ac) => { const z = cz(x); if (!z) return '-'; if (u === '') return ratio(x); if (u === '°') return (+z.re.toFixed(1)) + '°';
+      if (u === 'dB') return z.re.toFixed(2) + ' dB'; return ac ? eng(cabs(z), u) + ' ∠' + (Math.atan2(z.im, z.re) * 180 / Math.PI).toFixed(0) + '°' : eng(z.re, u); };
+    const qOf = (R, p) => p.fixed ? p.fixed : R.extreme ? null : p.qi != null && R.q ? R.q[p.qi] : undefined;   // a step out of any real range shows no number
+    const ratio = x => { const z = cz(x); if (!z) return '-'; const m = cabs(z), ph = Math.atan2(z.im, z.re) * 180 / Math.PI;   // a gain: signed when in or out of phase
+      return Math.abs(Math.abs(ph) - 180) < 1 ? '−' + (+m.toPrecision(3)) : Math.abs(ph) < 1 ? String(+m.toPrecision(3)) : (+m.toPrecision(3)) + ' ∠' + ph.toFixed(0) + '°'; };
+    const gU = S_('g', {}, ov), gF = S_('g', {}, ov), gH = S_('g', {}, ov), gT = S_('g', {}, ov), gP = S_('g', {}, ov), gQ = S_('g', {}, ov);
+    gU.style.mixBlendMode = 'multiply';
+    const gUH = S_('g', {}, gU);                                               // the pointed node, drawn over the other halos
+    const ink = F.stroke, haloW = ink + Math.max(8, ink * 1.5), inW = Math.max(1.4, ink * .5), DASH = Math.max(3, ink * 1.3), GAP = Math.max(7, ink * 3), PER = DASH + GAP;
+    const lab = (x, y, t, col, sz, anchor) => { const e = S_('text', {x, y, class: 'lbl', 'font-size': (sz ? sz / fs * .75 : 1.1) + 'em', fill: col || '#1d1d1f', 'text-anchor': anchor || 'middle'}, gT); e.textContent = t; return e; };
+    const showFlow = {on: !matchMedia('(prefers-reduced-motion: reduce)').matches}, showV = {on: true}, showAll = {on: false}, state = F.circuits.map(c => ({k: null, s: null, t: c.frames ? c.frames.reduce((b, f, i) => { const m = Math.max(...(f.flow || []).map(x => x ? Math.hypot(x[0], x[1]) : 0), 0); return m > b[1] ? [i, m] : b; }, [0, -1])[0] : null})), off = [];
+    const C2 = F.circuits.map((c, ci) => {
+      const base = c.edges.map(e => S_('line', {x1: e.p[0], y1: e.p[1], x2: e.p[2], y2: e.p[3], 'stroke-width': haloW, 'stroke-linecap': 'round', opacity: .8}, gU));
+      gU.appendChild(gUH);
+      const ring = c.edges.map(e => S_('line', {x1: e.p[0], y1: e.p[1], x2: e.p[2], y2: e.p[3], stroke: 'none', class: 'fl'}, gF));
+      const flow = c.edges.map(e => S_('line', {x1: e.p[0], y1: e.p[1], x2: e.p[2], y2: e.p[3], stroke: '#fff3d1', 'stroke-linecap': 'butt', 'stroke-dasharray': DASH + ' ' + GAP, class: 'fl'}, gF));
+      off.push(c.edges.map(() => ({ph: 0, v: null})));
+      const nodePos = {}; c.edges.forEach(e => { if (e.node === '0') return; const L = Math.abs(e.p[2] - e.p[0]) + Math.abs(e.p[3] - e.p[1]); if (!nodePos[e.node] || L > nodePos[e.node][2]) nodePos[e.node] = [(e.p[0] + e.p[2]) / 2, (e.p[1] + e.p[3]) / 2, L]; });
+      const vLab = {}; for (const n in nodePos) vLab[n] = lab(nodePos[n][0], nodePos[n][1] - sw * 2.2, '', '#0050a0');
+      const iLab = c.elements.map(el => { const pins = el.pins.filter(Boolean);
+        if (el.pins.length >= 3) return el.pins.map(p => p ? lab(p[0] + sw * 3, p[1] - sw * 1.5, '', '#b34700', fs * 1.4, 'start') : null);
+        const b = el.box; const x = b ? (b[0] + b[2]) / 2 : pins.length ? pins.reduce((a, p) => a + p[0], 0) / pins.length : 0, y = b ? b[3] + fs * 1.5 : pins.length ? pins.reduce((a, p) => a + p[1], 0) / pins.length + fs : 0;
+        return pins.length ? [lab(x, y, '', '#b34700', fs * 1.4)] : []; });
+      // (2026-11-30) one scale for the circuit over the book's values and every slider step, so a slider that makes the current four
+      // times larger makes the dots faster (each state was scaled to its own largest current, and 21 of 77 sliders changed nothing);
+      // a step more than 100 times the book's values (a device model driven far out) saturates instead of setting the scale
+      const runsOf = c.knobs.flatMap(k => k.runs).concat(c.frames || []), dcOf = c.dc ? [c.dc, ...c.knobs.flatMap(k => k.dcruns || [])] : null;
+      const fMax = R => Math.max(...(R.flow || []).map(f => f ? cabs(cz(f)) : 0), 0), robust = (b0, arr) => Math.max(b0, ...arr.filter(m => !b0 || m <= 100 * b0), 1e-15);
+      const fAll = robust(fMax(c.base), runsOf.map(fMax)), fAllD = dcOf ? robust(fMax(c.dc), dcOf.map(R => Math.max(...(R.flow || []).map(f => f ? Math.abs(cz(f).re) : 0), 0))) : 1;
+      const vM = (R, dcw) => Math.max(...Object.values(R.v || {}).map(cz).filter(Boolean).map(z => Math.abs(dcw || !c.ac ? z.re : cabs(z))), 0);
+      const vAll = Math.max(robust(vM(dcOf ? c.dc : c.base, !!dcOf), (dcOf || runsOf).map(R => vM(R, !!dcOf))), 1e-9);
+      return {c, base, flow, ring, vLab, iLab, nodePos, fAll, fAllD, vAll};
+    });
+    function scen(ci){ const c = F.circuits[ci], s = state[ci]; return c.frames ? c.frames[s.t] : s.k == null ? c.base : c.knobs[s.k].runs[s.s]; }   // (2026-12-01) a transient: its instant
+    // the DC operating point of a small-signal circuit drawn with its supplies (null for a pure DC or a pure small-signal circuit)
+    function scenDC(ci){ const c = F.circuits[ci], s = state[ci]; if (!c.dc) return null; return s.k == null ? c.dc : ((c.knobs[s.k].dcruns || [])[s.s] || c.dc); }
+    function paint(){
+      C2.forEach((X, ci) => { const c = X.c, R = scen(ci), ac = c.ac, Dc = scenDC(ci);
+        // what the wires show: the DC values when the circuit has them (as the book prints them), otherwise the signal's size
+        const W = Dc || R, wv = z => Dc || !ac ? z.re : cabs(z);
+        const vmax = X.vAll;
+        c.edges.forEach((e, k) => { const z = cz(W.v[e.node]); X.base[k].setAttribute('stroke', e.node === '0' ? '#9aa1a9' : z ? volt(wv(z), vmax) : '#c4c8cd'); X.base[k].setAttribute('opacity', showV.on ? .8 : 0); });
+        // a current below the circuit's own floor is no current (an open switch leaks 5e-12 A in the simulator): no dots, "0 A"
+        const fl = c.i_floor || 1e-12, z0 = v => v < fl ? 0 : v;
+        const magA = R.flow.map(f => f ? Math.min(z0(cabs(cz(f))), X.fAll) : 0), fmaxA = X.fAll;
+        const magD = Dc ? Dc.flow.map(f => f ? Math.min(z0(Math.abs(cz(f).re)), X.fAllD) : 0) : null, fmaxD = Dc ? X.fAllD : 1;
+        X.dyn = R.flow.map((f, k) => { const mA = magA[k] / fmaxA, za = cz(f) || C(0), ph = Math.atan2(za.im, za.re);
+          let d;
+          if (Dc && magD[k] / fmaxD > 2e-3) { const mD = magD[k] / fmaxD, zd = cz(Dc.flow[k]) || C(0);
+            // the total current i = I + i_signal: the dots drift with the DC current and speed up and slow down with the signal
+            d = {vis: true, m: mD, speed: (F.W / 14) * (0.35 + 1.4 * Math.sqrt(mD)), dir: Math.sign(zd.re) || 1, mod: Math.min(.85, .6 * mA / Math.max(mD, .2)), ph, osc: false}; }
+          else if (ac && mA > 2e-3) d = {vis: true, m: mA, speed: 0, dir: 1, amp: sw * 6 * Math.sqrt(mA), ph, osc: true};          // signal only: back and forth
+          else if (!ac && mA > 2e-3) d = {vis: true, m: mA, speed: (F.W / 14) * (0.35 + 1.4 * Math.sqrt(mA)), dir: Math.sign(za.re) || 1, mod: 0, ph: 0, osc: false};
+          else d = {vis: false, m: 0, speed: 0, dir: 1, osc: false, mod: 0, ph: 0};
+          d.vis = d.vis && showFlow.on; X.flow[k].style.opacity = d.vis ? .95 : 0; X.flow[k].style.strokeWidth = inW; return d; });
+        chain(X);
+        X.still = !X.dyn.some(d => d.vis) && showFlow.on;                     // nothing flows in this state (an open switch)
+        { const sn = panel.querySelector('[data-k="still' + ci + '"]'); if (sn) sn.hidden = !X.still || !!R.extreme; const ex = panel.querySelector('[data-k="extreme' + ci + '"]'); if (ex) ex.hidden = !R.extreme; }
+        const sigMax = Math.max(...Object.values(R.v).map(cz).filter(Boolean).map(cabs), 1e-12), pinSig = Math.max(...Object.values(R.pins).flat().map(cz).filter(Boolean).map(cabs), 1e-15);
+        const dcTxt = (x, u) => { const z = cz(x); return z ? (u === 'A' && Math.abs(z.re) < fl ? '0\u00a0A' : eng(u === 'A' ? Math.abs(z.re) : z.re, u)) : '-'; }, acTxt = (x, u) => { const z = cz(x); return z ? (u === 'A' && cabs(z) < fl ? '0\u00a0A' : eng(cabs(z), u)) : '-'; };
+        const sigOf = (x, u, mx) => { const z = cz(x); return z && cabs(z) > mx * .01 ? acTxt(x, u) : ''; };
+        for (const n in X.vLab) { if (!showAll.on) { setLabel(X.vLab[n], null, ''); continue; }
+          if (Dc) setLabel(X.vLab[n], null, dcTxt(Dc.v[n], 'V'), sigOf(R.v[n], 'V', sigMax));
+          else setLabel(X.vLab[n], null, ac ? '~' + acTxt(R.v[n], 'V') : dcTxt(R.v[n], 'V')); }
+        c.elements.forEach((el, i) => { const P = R.pins[el.name.toLowerCase()] || [], PD = Dc ? Dc.pins[el.name.toLowerCase()] || [] : null, L = X.iLab[i];
+          if (!showAll.on) { (L || []).forEach(t => t && setLabel(t, null, '')); return; }
+          const big = Dc || !ac;                                                    // DC or total quantities: capital I; a signal alone: small i
+          const nameOf = pin => (big ? 'I' : 'i') + (pin ? '_' + (big ? pin.toUpperCase() : pin.toLowerCase()) : '');
+          const txt = j => Dc ? [dcTxt(PD[j], 'A'), sigOf(P[j], 'A', pinSig)] : [ac ? acTxt(P[j], 'A') : dcTxt(P[j], 'A'), ''];
+          if (el.pins.length >= 3) el.pins.forEach((p, j) => { if (L[j]) { const [a, b] = txt(j); setLabel(L[j], nameOf(p[2]), a, b); } });
+          else if (L[0]) { const [a, b] = txt(0); setLabel(L[0], nameOf(''), a, b); } });
+      });
+      pinned(); declutter();
+      F.circuits.forEach((c, ci) => { const R = scen(ci);
+        c.knobs.forEach((k, ki) => { const s = panel.querySelector('input[data-c="' + ci + '"][data-k="' + ki + '"]'); if (s) panel.querySelector('[data-v="' + ci + '_' + ki + '"]').textContent = eng(k.values[+s.value], k.unit); });
+        const t = panel.querySelector('[data-k="book' + ci + '"]'); if (!t) return;
+        t.querySelectorAll('tr[data-p]').forEach(tr => { const p = c.printed[+tr.dataset.p], qv = qOf(R, p);
+          tr.querySelector('.n').textContent = c.tran_end != null && !p.fixed ? '-' : qv !== undefined ? fmtQ(qv, p.unit, c.ac) : state[ci].k == null ? fmtV(p.solved, unitOf(p.symbol), c.ac) : '-'; }); });
+      F.circuits.forEach((c, ci) => { const R = scen(ci), el = panel.querySelector('[data-k="askd' + ci + '"]'); if (!el) return;
+        el.innerHTML = '묻는 값: ' + c.asked.map(a => { const qv = qOf(R, a); return symHTML(a.symbol) + ' = ' + (qv !== undefined ? fmtQ(qv, a.unit, c.ac) : /\//.test(a.symbol) ? ratio(a.value) : fmtV(a.value, unitOf(a.symbol), c.ac)); }).join(', '); });
+    }
+    // the dots run on as one stream: each wire starts its dot pattern where the wire before it left off (a distance measured along the
+    // current from one point of the circuit), so a dot leaving one segment enters the next without a jump. Speeds ease to a new value.
+    function chain(X){ const sp = PER, key = (x, y) => Math.round(x / (sw * 1.5)) + ',' + Math.round(y / (sw * 1.5)), adj = {};
+      X.c.edges.forEach((e, k) => { const d = X.dyn[k]; d.L = Math.hypot(e.p[2] - e.p[0], e.p[3] - e.p[1]); d.a = d.dir > 0 ? key(e.p[0], e.p[1]) : key(e.p[2], e.p[3]); d.b = d.dir > 0 ? key(e.p[2], e.p[3]) : key(e.p[0], e.p[1]);
+        if (!d.vis) return; (adj[d.a] = adj[d.a] || []).push(k); (adj[d.b] = adj[d.b] || []).push(k); });
+      const S = {};
+      for (const start in adj) { if (start in S) continue; S[start] = 0; const q = [start];
+        while (q.length) { const n = q.shift(); for (const k of adj[n]) { const d = X.dyn[k]; if (d.a === n && !(d.b in S)) { S[d.b] = S[n] + d.L; q.push(d.b); } else if (d.b === n && !(d.a in S)) { S[d.a] = S[n] - d.L; q.push(d.a); } } } }
+      X.dyn.forEach(d => { d.s0 = ((S[d.a] || 0) % sp + sp) % sp; }); }
+    // values as text for the current state: DC (with the signal beside it) for a biased circuit, the signal's size for a small-signal one
+    function vText(ci, node){ const X = C2[ci], c = X.c, R = scen(ci), Dc = scenDC(ci);
+      if (node === '0') return '0\u00a0V';
+      const zd = Dc ? cz(Dc.v[node]) : null, z = cz(R.v[node]); if (!z && !zd) return '';
+      if (Dc) { const s = z && cabs(z) > 1e-12 ? '\u2002~' + eng(cabs(z), 'V') : ''; return (zd ? eng(zd.re, 'V') : '') + s; }
+      return c.ac ? '~' + eng(cabs(z), 'V') : eng(z.re, 'V'); }
+    function iText(ci, k){ const X = C2[ci], c = X.c, R = scen(ci), Dc = scenDC(ci), fl = c.i_floor || 1e-12;
+      const z = cz(R.flow[k]), zd = Dc ? cz(Dc.flow[k]) : null;
+      const m = Dc ? Math.abs(zd ? zd.re : 0) : z ? (c.ac ? cabs(z) : Math.abs(z.re)) : 0, sg = z ? cabs(z) : 0;
+      if (m < fl && !(Dc && sg >= fl)) return '';
+      return Dc ? eng(m, 'A') + (sg >= fl ? '\u2002~' + eng(sg, 'A') : '') : (c.ac ? '~' : '') + eng(m, 'A'); }
+    function chip(g, x, y, sym, val){ const t = S_('text', {x, y, class: 'chip', 'font-size': '1em', fill: '#1d1d1f', 'dominant-baseline': 'middle'}, g);
+      setLabel(t, sym, val); let b; try { b = t.getBBox(); } catch (e) { b = null; }
+      if (!b || !b.width) b = {x, y: y - 8, width: (String(sym || '') + String(val || '')).length * 7, height: 16};
+      const pd = b.height * .32, r = S_('rect', {x: b.x - pd, y: b.y - pd * .7, width: b.width + 2 * pd, height: b.height + 1.4 * pd, rx: pd * 1.2, fill: '#fff', 'fill-opacity': .94, stroke: '#c7ccd3', 'stroke-width': Math.max(1, ink * .18)}, null);
+      g.insertBefore(r, t); return t; }
+    // the values the book asks for stay on the figure, beside their node or part
+    function pinned(){ gP.innerHTML = '';
+      C2.forEach((X, ci) => { const c = X.c, R = scen(ci), base = state[ci].k == null;
+        (c.asked || []).forEach(a => { if (!a.target) return; const [kind, name, pin] = a.target; let x, y, val; const qv = qOf(R, a);
+          if (qv !== undefined) val = fmtQ(qv, a.unit, c.ac);
+          else if (/\//.test(a.symbol)) { if (!base) return; val = ratio(a.value); }
+          if (kind === 'node') { const p = X.nodePos[name]; if (!p) return; x = p[0] + haloW * .8; y = p[1] - haloW * 1.6; if (val == null) val = vText(ci, name); }
+          else { const el = c.elements.find(e => e.name.toLowerCase() === name); if (!el) return;
+            // a terminal's current (@q1[ib]) sits by that terminal and reads that terminal's current; otherwise the first pin
+            let k = pin ? el.pins.findIndex(p => p && String(p[2]).toLowerCase() === pin) : -1; if (k < 0) k = el.pins.findIndex(Boolean);
+            const q = el.pins[k]; if (!q) return; x = q[0] + haloW; y = q[1] + haloW * 1.6;
+            if (val == null) { const z = cz((R.pins[name] || [])[k]); val = z ? (c.ac && !c.dc ? '~' + eng(cabs(z), 'A') : eng(Math.abs(z.re), 'A')) : ''; } }
+          if (val) chip(gP, x, y, a.symbol, '= ' + val); }); }); }
+    // pointing at a wire: its node lights up and its voltage and this wire's current appear beside the pointer
+    function point(ev){ const m = ov.getScreenCTM(); if (!m) return; const pt = ov.createSVGPoint(); pt.x = ev.clientX; pt.y = ev.clientY; const q = pt.matrixTransform(m.inverse());
+      let best = null;
+      C2.forEach((X, ci) => X.c.edges.forEach((e, k) => { const p = e.p, dx = p[2] - p[0], dy = p[3] - p[1], L2 = dx * dx + dy * dy || 1;
+        const u = Math.max(0, Math.min(1, ((q.x - p[0]) * dx + (q.y - p[1]) * dy) / L2)), d = Math.hypot(p[0] + u * dx - q.x, p[1] + u * dy - q.y);
+        if (d < haloW * 1.3 && (!best || d < best.d)) best = {d, ci, k, e}; }));
+      gUH.innerHTML = ''; gQ.innerHTML = ''; if (!best) return;
+      const X = C2[best.ci];
+      X.c.edges.forEach((e, k) => { if (e.node !== best.e.node) return; S_('line', {x1: e.p[0], y1: e.p[1], x2: e.p[2], y2: e.p[3], stroke: X.base[k].getAttribute('stroke'), 'stroke-width': haloW * 1.45, 'stroke-linecap': 'round', opacity: 1}, gUH); });
+      const v = vText(best.ci, best.e.node), i = iText(best.ci, best.k);
+      const un = (scen(best.ci).unbalanced || {})[best.e.node] != null;      // (2026-11-30) a node whose currents the drawing cannot carry
+      chip(gQ, q.x + haloW * .9, q.y - haloW * 1.3, null, (best.e.node === '0' ? '접지 ' : '') + v + '\u2003' + (un ? '전류는 그림에서 따라갈 수 없어요' : i ? '전류 ' + i : '전류 없음')); }
+    const unpoint = () => { gUH.innerHTML = ''; gQ.innerHTML = ''; };
+    ov.addEventListener('pointermove', point); ov.addEventListener('pointerdown', point); ov.addEventListener('pointerleave', unpoint);
+    let last = performance.now();
+    (function tick(now){ const dt = Math.min(0.05, (now - last) / 1000); last = now; const t = now / 1000;
+      if (showFlow.on) C2.forEach((X, ci) => (X.dyn || []).forEach((d, k) => { if (!d.vis) return; const st = off[ci][k];
+        if (st.v == null) st.v = d.speed; st.v += (d.speed - st.v) * Math.min(1, dt * 5); st.ph = (st.ph + st.v * dt) % (sw * 4 * 1e4);
+        if (d.mod) st.ph += st.v * d.mod * Math.sin(2 * Math.PI * 0.6 * t + d.ph) * dt;                 // the signal riding on the DC current
+        const o = d.osc ? d.s0 - d.amp * Math.sin(2 * Math.PI * 0.6 * t + d.ph) : d.dir > 0 ? d.s0 - st.ph : st.ph - d.s0 - d.L;
+        X.flow[k].setAttribute('stroke-dashoffset', o); X.ring[k].setAttribute('stroke-dashoffset', o); }));
+      requestAnimationFrame(tick); })(last);
+    function mark(ci, p){ gH.innerHTML = ''; if (!p || !p.target) return; const X = C2[ci], [kind, name] = p.target, hl = '#0a84ff';
+      if (kind === 'node') X.c.edges.forEach(e => { if (e.node === name) S_('line', {x1: e.p[0], y1: e.p[1], x2: e.p[2], y2: e.p[3], stroke: hl, 'stroke-width': sw * 3.2, 'stroke-linecap': 'round', opacity: .45}, gH); });
+      else { const el = X.c.elements.find(e => e.name.toLowerCase() === name); if (el) { if (el.box) S_('rect', {x: el.box[0] - sw * 2, y: el.box[1] - sw * 2, width: el.box[2] - el.box[0] + sw * 4, height: el.box[3] - el.box[1] + sw * 4, rx: sw * 2, fill: 'none', stroke: hl, 'stroke-width': sw * 1.4}, gH);
+        el.pins.forEach(q => { if (q) S_('circle', {cx: q[0], cy: q[1], r: sw * 3, fill: 'none', stroke: hl, 'stroke-width': sw * 1.2}, gH); }); } } }
+    let h = '';
+    F.circuits.forEach((c, ci) => {
+      h += '<h3>' + richHTML(c.title) + '</h3><div class="mut" style="margin:-4px 0 10px">' + (c.panel ? esc(c.panel) + ', ' : '') + (c.tran_end != null ? '시간에 따라 변하는 회로: 값과 흐름은 <b data-k="tnow' + ci + '">t = ' + eng(c.tran_end, 's') + '</b> 때의 것이에요' : c.dc ? '직류 바이어스와 소신호를 함께 본 회로' : c.ac ? '소신호(교류) 회로' : '직류 회로') + '</div>';
+      if (c.frames) h += '<div class="ctl"><label><span>시간</span><b data-tv="' + ci + '"></b></label><input type="range" data-t="' + ci + '" min="0" max="' + (c.frames.length - 1) + '" step="1" value="' + state[ci].t + '"><button class="btn small" data-play="' + ci + '" style="margin-top:6px">처음부터 재생</button></div>';
+      h += '<div class="note" style="margin:0 0 8px" data-k="still' + ci + '" hidden>이 상태에서는 회로가 끊겨 있어 전류가 흐르지 않아요.</div>';
+      h += '<div class="note" style="margin:0 0 8px" data-k="extreme' + ci + '" hidden>이 값에서는 전류가 현실에서 가능한 범위를 훨씬 넘어요. 접합에 전압을 바로 건 회로라 조금만 바꿔도 크게 변해요.</div>';
+      const given = c.given.filter(g => !/^v?pp/i.test(g.name));
+      // what the page does not give, said where a student reads the values (2026-11-29): stand-in values and added example sources
+      const sv = given.filter(g => g.assumed && !g.added), ad = given.filter(g => g.added);
+      if (sv.length) h += '<div class="note" style="margin:0 0 8px">책에 값이 없어 예시 값으로 계산했어요: ' + sv.map(g => symHTML(g.name) + ' ' + esc(g.text.split(/\s+/).slice(-1)[0])).join(', ') + '</div>';
+      if (ad.length) h += '<div class="note" style="margin:0 0 8px">그림에 없는 예시 신호원을 붙여 전류가 흐르게 했어요: ' + ad.map(g => symHTML(g.name)).join(', ') + '</div>';
+      h += '<div class="mut dev-only" style="margin-bottom:4px">회로에 넣은 값: ' + given.map(g => symHTML(g.name) + ' ' + esc(g.text) + (g.assumed ? ' (예시 값)' : '')).join(', ') + '</div>';
+      if (c.printed.length) { h += '<table data-k="book' + ci + '"><tr><th>값</th><th>책</th><th class="n">다시 계산</th></tr>' + c.printed.map((p, i) => '<tr data-p="' + i + '" style="cursor:pointer"><td>' + symHTML(p.symbol) + '</td><td>' + richHTML(p.printed) + (p.match === true ? ' <span class="badge ok">일치</span>' : p.match === false ? ' <span class="badge bad">다름</span>' : '') + '</td><td class="n"></td></tr>').join('') + '</table>';
+        h += '<div class="steps" style="display:flex;gap:4px;align-items:center;margin:10px 0 4px"><span class="mut" style="flex:1;min-width:0" data-pos="' + ci + '">책의 풀이를 한 단계씩 따라가 보세요.</span><button class="btn small" aria-label="이전 단계" data-prev="' + ci + '"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3.5 5.5 8l4.5 4.5"/></svg></button><button class="btn small" aria-label="다음 단계" data-next="' + ci + '"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3.5 10.5 8 6 12.5"/></svg></button></div>'; }
+      if (c.asked.length) h += '<div class="mut" data-k="askd' + ci + '">묻는 값: ' + c.asked.map(a => symHTML(a.symbol) + ' = ' + (/\//.test(a.symbol) ? ratio(a.value) : fmtV(a.value, unitOf(a.symbol), c.ac))).join(', ') + '</div>';
+    });
+    h += '<label class="row-toggle"><span>전류 흐름 보기</span><span class="switch"><input type="checkbox" data-k="fl"' + (showFlow.on ? ' checked' : '') + '><span></span></span></label><label class="row-toggle"><span>전압 색 보기</span><span class="switch"><input type="checkbox" data-k="vv" checked><span></span></span></label><label class="row-toggle"><span>모든 값 그림에 쓰기</span><span class="switch"><input type="checkbox" data-k="all"><span></span></span></label>';
+    h += '<div class="vscale" aria-hidden="true"><span>낮음</span><i></i><span>높음</span></div>';
+    h += '<div class="note">선 안의 밝은 줄이 전류가 흐르는 방향으로 움직여요. 빠를수록 전류가 커요. 선을 가리키면 그 마디가 진해지고 전압과 전류가 떠요. ' + (F.circuits.some(c => c.dc) ? '전원이 함께 그려진 회로는 색과 숫자가 직류 값이고, 물결표(~) 뒤 숫자는 신호원 크기를 1로 둘 때의 신호 크기예요. 흐름은 직류 방향으로 가면서 신호만큼 빨라졌다 느려져요. ' : '') + (F.circuits.some(c => c.ac && !c.dc) ? '소신호만 그린 회로에서는 숫자가 신호의 크기이고, 흐름이 앞뒤로 흔들리는 폭이 신호 전류의 크기예요. ' : '') + '선 뒤의 색은 전압이에요. 접지가 회색이고, 노랑에서 주황으로 갈수록 높고, 파랑은 접지보다 낮아요. 값은 책이 준 소자 값으로 계산했어요. ' + esc(F.checked) + '</div>';
+    if (F.circuits.some(c => c.knobs.length)) { h += '<details style="margin-top:8px"><summary class="mut">값 바꿔 보기</summary>';
+      F.circuits.forEach((c, ci) => c.knobs.forEach((k, ki) => { h += '<div class="ctl"><label><span>' + symHTML(k.name) + (k.assumed ? ' <span class="mut">(예시 값)</span>' : '') + '</span><b data-v="' + ci + '_' + ki + '"></b></label><input type="range" data-c="' + ci + '" data-k="' + ki + '" min="0" max="' + (k.values.length - 1) + '" step="1" value="' + k.mid + '"></div>'; }));
+      h += '<div class="mut">한 번에 한 값만 바꿔요.' + (F.circuits.some(c => c.explore) ? ' 값을 바꾸면 포화와 차단까지 아는 소자 모형으로 계산해요.' : '') + '</div><button class="btn small" data-k="reset" style="margin-top:8px">책의 값으로 되돌리기</button></details>'; }
+    h += F.circuits.map(c => '<details class="dev-only" style="margin-top:6px"><summary class="mut">' + richHTML(c.title) + ' 넷리스트(SPICE)</summary><pre style="font-size:11.5px;white-space:pre-wrap">' + esc(c.netlist) + '</pre></details>').join('');
+    panel.innerHTML = h;
+    const step = F.circuits.map(() => -1);
+    function go(ci, i){ const c = F.circuits[ci]; step[ci] = Math.max(0, Math.min(c.printed.length - 1, i)); const p = c.printed[step[ci]];
+      panel.querySelectorAll('[data-k="book' + ci + '"] tr[data-p]').forEach(tr => tr.classList.toggle('hi', +tr.dataset.p === step[ci]));
+      panel.querySelector('[data-pos="' + ci + '"]').innerHTML = '<span class="tnum">' + (step[ci] + 1) + '/' + c.printed.length + '</span> ' + symHTML(p.symbol) + ' = ' + richHTML(p.printed); mark(ci, p); }
+    F.circuits.forEach((c, ci) => { panel.querySelectorAll('[data-k="book' + ci + '"] tr[data-p]').forEach(tr => tr.onclick = () => go(ci, +tr.dataset.p));
+      const pv = panel.querySelector('[data-prev="' + ci + '"]'), nx = panel.querySelector('[data-next="' + ci + '"]'); if (pv) { pv.onclick = () => go(ci, step[ci] - 1); nx.onclick = () => go(ci, step[ci] + 1); } });
+    panel.querySelector('[data-k="fl"]').onchange = e => { showFlow.on = e.target.checked; paint(); };
+    panel.querySelector('[data-k="vv"]').onchange = e => { showV.on = e.target.checked; paint(); };
+    panel.querySelector('[data-k="all"]').onchange = e => { showAll.on = e.target.checked; paint(); };
+    panel.querySelectorAll('input[type=range][data-k]').forEach(s => s.oninput = () => { const ci = +s.dataset.c, ki = +s.dataset.k;
+      panel.querySelectorAll('input[type=range][data-k]').forEach(o => { if (o !== s) o.value = F.circuits[+o.dataset.c].knobs[+o.dataset.k].mid; });
+      state.forEach((_, i) => state[i] = {k: null, s: null, t: state[i].t}); state[ci] = +s.value === F.circuits[ci].knobs[ki].mid ? {k: null, s: null, t: state[ci].t} : {k: ki, s: +s.value, t: state[ci].t}; paint(); });
+    const rs = panel.querySelector('[data-k="reset"]'); if (rs) rs.onclick = () => { panel.querySelectorAll('input[type=range][data-k]').forEach(s => s.value = F.circuits[+s.dataset.c].knobs[+s.dataset.k].mid); state.forEach((_, i) => state[i] = {k: null, s: null, t: state[i].t}); paint(); };
+    // (2026-12-01) the time slider of a transient, and playing it from the start
+    const showT = ci => { const c = F.circuits[ci], tx = 't = ' + eng(c.times[state[ci].t], 's'); const a = panel.querySelector('[data-tv="' + ci + '"]'), b = panel.querySelector('[data-k="tnow' + ci + '"]'); if (a) a.textContent = tx; if (b) b.textContent = tx; };
+    const playing = {};
+    panel.querySelectorAll('input[data-t]').forEach(s => { const ci = +s.dataset.t; showT(ci);
+      s.oninput = () => { clearInterval(playing[ci]); state[ci].t = +s.value; showT(ci); paint(); }; });
+    panel.querySelectorAll('[data-play]').forEach(bt => bt.onclick = () => { const ci = +bt.dataset.play, s = panel.querySelector('input[data-t="' + ci + '"]'), n = F.circuits[ci].frames.length;
+      clearInterval(playing[ci]); state[ci].t = 0;
+      playing[ci] = setInterval(() => { s.value = state[ci].t; showT(ci); paint(); if (state[ci].t >= n - 1) clearInterval(playing[ci]); else state[ci].t++; }, 220); });
+    paint();
+  } else if (F.kind === 'verilog') {
+    // Yosys' one-bit cells, evaluated here as circuit_verilog.py does: press inputs, step the clock
+    const GT = {$_BUF_: p => p.A, $_NOT_: p => 1 - p.A, $_AND_: p => p.A & p.B, $_NAND_: p => 1 - (p.A & p.B), $_OR_: p => p.A | p.B, $_NOR_: p => 1 - (p.A | p.B),
+      $_XOR_: p => p.A ^ p.B, $_XNOR_: p => 1 - (p.A ^ p.B), $_ANDNOT_: p => p.A & (1 - p.B), $_ORNOT_: p => p.A | (1 - p.B), $_MUX_: p => p.S ? p.B : p.A,
+      $_NMUX_: p => 1 - (p.S ? p.B : p.A), $_AOI3_: p => 1 - ((p.A & p.B) | p.C), $_OAI3_: p => 1 - ((p.A | p.B) & p.C),
+      $_AOI4_: p => 1 - ((p.A & p.B) | (p.C & p.D)), $_OAI4_: p => 1 - ((p.A | p.B) & (p.C | p.D))};
+    const flopOf = t => { const m = /^\$_(DFF|DFFE|SDFF|SDFFE|SDFFCE|DLATCH)_([PN01]+)_$/.exec(t); if (!m) return null; const k = m[1], pol = m[2];
+      if (k === 'DLATCH') return {kind: 'latch', en: pol[0]}; const f = {kind: 'ff', clk: pol[0], rst: null, rval: 0, en: null}, r = pol.slice(1);
+      if ((k === 'DFF' || k === 'SDFF') && r.length === 2) { f.rst = r[0]; f.rval = +r[1]; } else if (k === 'DFFE' && r.length === 1) f.en = r[0]; else if (r.length === 3) { f.rst = r[0]; f.rval = +r[1]; f.en = r[2]; } return f; };
+    const cells = F.cells, bitOf = F.bit, ins = F.ins, outs = F.outs, seqc = F.qbits.length > 0 || !!F.gate_seq;
+    const KN = new Set(ins.concat(outs, F.clock ? [F.clock] : [], Object.keys(F.signal || {}))), sg = n => sigHTML(n, KN), ex = t => exprHTML(t, KN);
+    let st = {}, inv = {}, hist = [], cur = {}; const reset = () => { st = {}; cur = {}; F.qbits.forEach(b => st[b] = F.initial[b] || 0); Object.assign(cur, F.initial || {}); hist = []; }; reset(); ins.forEach(n => inv[n] = 0);
+    const fan = {}; cells.forEach((c, k) => { for (const p in c.c) if (p !== 'Y' && p !== 'Q') (fan[c.c[p]] = fan[c.c[p]] || []).push(k); });
+    // event driven, from the values the circuit held before (a latch built from gates keeps its state in its loop), as circuit_verilog.evaluate
+    let dep = {};
+    function settle(clk){ const v = Object.assign({}, cur); ins.forEach(n => v[bitOf[n]] = inv[n]); if (F.clock) v[bitOf[F.clock]] = clk || 0; Object.assign(v, st); dep = {};
+      const val = b => typeof b === 'string' ? (b === '1' ? 1 : 0) : (v[b] || 0);
+      const stack = cells.map((_, k) => k).reverse(), queued = new Set(stack); let budget = 60 * cells.length + 50;
+      while (stack.length) { if (--budget < 0) return null; const k = stack.pop(); queued.delete(k); const c = cells[k]; let y, b;
+        if (GT[c.t]) { const p = {}; let dd = 0; for (const kk in c.c) if (kk !== 'Y') { p[kk] = val(c.c[kk]); dd = Math.max(dd, dep[c.c[kk]] || 0); } y = GT[c.t](p); b = c.c.Y; if (v[b] !== y) dep[b] = dd + 1; }
+        else { const f = flopOf(c.t); if (!f || f.kind !== 'latch') continue; b = c.c.Q; y = val(c.c.E) === (f.en === 'P' ? 1 : 0) ? val(c.c.D) : (v[b] || 0); }
+        if (v[b] !== y) { v[b] = y; (fan[b] || []).forEach(j => { if (!queued.has(j)) { stack.push(j); queued.add(j); } }); } }
+      cur = v; return v; }
+    function edge(v){ const val = b => typeof b === 'string' ? (b === '1' ? 1 : 0) : (v[b] || 0), nx = {};
+      for (const c of cells) { const f = flopOf(c.t); if (!f || f.kind !== 'ff') continue; const on = (pin, pol) => val(c.c[pin]) === (pol === 'P' ? 1 : 0), q = c.c.Q;
+        nx[q] = f.rst && on('R', f.rst) ? f.rval : f.en && !on('E', f.en) ? val(q) : val(c.c.D); } return nx; }
+    let h = '<h3>입력</h3><div class="sw" data-k="sw">' + ins.map(n => '<button class="btn" data-n="' + esc(n) + '"></button>').join('') + '</div>';
+    if (seqc) h += '<div style="display:flex;gap:6px;margin-top:10px"><button class="btn primary" data-k="clk">클록 한 번' + (F.clock ? '\u2002' + sg(F.clock) : '') + '</button><button class="btn" data-k="rs">처음 상태로</button></div>';
+    h += '<h3>출력</h3><div data-k="out"></div>';
+    if (F.table) h += '<h3>진리표</h3><table data-k="tt"></table>';
+    if (seqc) h += '<h3>지금까지의 상태</h3><table data-k="hist"></table>';
+    if ((F.printed || []).length) h += '<h3>책의 표·식·순서와 대조</h3><table>' + F.printed.map(p => '<tr><td><span class="mut">' + (p.what === 'truth table' ? '진리표' : p.what === 'expression' ? '식' : '순서') + '</span>\u2002' + (p.what === 'expression' ? ex(p.printed) : ex(p.symbol)) + '</td><td>' + (p.match === true ? '<span class="ok">일치</span>' : p.match === false ? '<span class="bad">다름</span>' : '<span class="mut">대조 안 함</span>') + '</td></tr>').join('') + '</table>';
+    h += '<div class="note">전선 색은 주황이 1, 파랑이 0이에요. 입력을 누르면 바뀐 값이 입력에서 출력 쪽으로 차례로 퍼져요.' + (seqc ? ' 순차회로는 "클록 한 번"을 누를 때마다 플립플롭이 다음 상태로 넘어가요.' : '') + ' 회로는 그림에서 읽은 대로 계산했고, ' + esc(F.checked) + '</div>';
+    h += '<details class="dev-only" style="margin-top:8px"><summary class="mut">Verilog</summary><pre style="font-size:11.5px;white-space:pre-wrap">' + esc(F.verilog) + '</pre></details>';
+    panel.innerHTML = h; const q = k => panel.querySelector('[data-k="' + k + '"]');
+    if (F.table) q('tt').innerHTML = '<tr>' + F.table.ins.concat(F.table.outs).map(n => '<th class="n">' + sg(n) + '</th>').join('') + '</tr>' + F.table.rows.map((r, k) => '<tr data-r="' + k + '">' + r.map(x => '<td class="n">' + (x == null ? '−' : x) + '</td>').join('') + '</tr>').join('');
+    const shown = {}; { const seen = {}; Object.keys(F.signal).sort().forEach(n => { const s = F.signal[n]; if (!(s in seen) && n in F.netpos) { seen[s] = 1; shown[n] = 1; } }); }
+    // (2026-11-29) each net's printed ink, recoloured with it: the short leads the tracer leaves out are coloured too, so no wire looks cut
+    const inkEls = {}; Object.entries(F.ink || {}).forEach(([n, d]) => { const p = S_('path', {d, fill: 'none', stroke: '#999', 'stroke-width': 1.05, 'shape-rendering': 'crispEdges'}); gNet.insertBefore(p, gNet.firstChild); p.style.transition = 'stroke .28s cubic-bezier(.2,.8,.2,1)'; inkEls[n] = p; });
+    let prevV = null;
+    function run(){ const v = settle();
+      Object.entries(inkEls).forEach(([n, el]) => { const sn = F.signal[n], b = sn != null ? bitOf[sn] : undefined, changed = prevV && v && b !== undefined && prevV[b] !== v[b];
+        el.style.transitionDelay = changed ? Math.min(700, 70 * (dep[b] || 0)) + 'ms' : '0ms';
+        el.style.stroke = v && b !== undefined ? (v[b] ? '#e66100' : '#1f6fd1') : 'none'; });
+      F.segs.forEach((s, k) => { const sn = F.signal[s.net], b = sn != null ? bitOf[sn] : undefined, el = segEls[k], changed = prevV && v && b !== undefined && prevV[b] !== v[b];
+        el.style.transitionDelay = changed ? Math.min(700, 70 * (dep[b] || 0)) + 'ms' : '0ms';
+        el.style.stroke = v && b !== undefined ? (v[b] ? '#e66100' : '#1f6fd1') : '#ccc'; el.style.opacity = b !== undefined ? .85 : .35; if (v && b !== undefined) el.style.strokeWidth = v[b] ? sw * 1.5 : sw; });
+      prevV = v;
+      for (const n in netLab) { const sg = F.signal[n], b = sg != null ? bitOf[sg] : undefined; netLab[n].textContent = v && b !== undefined && shown[n] ? String(v[b]) : ''; }
+      q('out').innerHTML = v ? '<div class="outs">' + outs.map(o => '<div class="o' + (v[bitOf[o]] ? ' hi1' : '') + '">' + sg(o) + ' = <b>' + v[bitOf[o]] + '</b></div>').join('') + '</div>' : '<div class="bad">이 입력에서는 값이 정해지지 않고 계속 바뀌어요(되먹임 진동).</div>';
+      q('sw').querySelectorAll('button').forEach(b => { b.classList.toggle('on', !!inv[b.dataset.n]); b.innerHTML = sg(b.dataset.n) + ' = <b>' + inv[b.dataset.n] + '</b>'; });
+      if (F.table) { const k = F.table.ins.reduce((a, n) => a * 2 + inv[n], 0); q('tt').querySelectorAll('tr[data-r]').forEach(tr => tr.classList.toggle('hi', +tr.dataset.r === k)); }
+      if (seqc) q('hist').innerHTML = '<tr><th>클록</th>' + ins.concat(outs).map(n => '<th class="n">' + sg(n) + '</th>').join('') + '</tr>' + hist.map((r, k) => '<tr><td class="tnum">' + (k + 1) + '</td>' + r.map(x => '<td class="n">' + x + '</td>').join('') + '</tr>').join('');
+    }
+    q('sw').querySelectorAll('button').forEach(b => b.onclick = () => { inv[b.dataset.n] ^= 1; run(); });
+    if (seqc) { q('clk').onclick = () => { let v2;
+        if (F.qbits.length) { const v = settle(0); if (!v) return; st = edge(v); v2 = settle(0); }
+        else { settle(0); settle(1); v2 = settle(0); }                           // a flip-flop built from gates: the clock goes 1 and back to 0
+        hist.push(ins.map(n => inv[n]).concat(outs.map(o => v2 ? v2[bitOf[o]] : '-'))); run(); };
+      q('rs').onclick = () => { reset(); run(); }; }
+    run();
+  } else if (F.kind === 'logic') {
+    const G = F.gates, ins = F.inputs, outs = F.outputs, st = {}; ins.forEach(n => st[n] = 0);
+    let h = '<h3>입력</h3><div class="sw" data-k="sw">' + ins.map(n => '<button class="btn" data-n="' + esc(n) + '">' + sigHTML(F.names[n] || n) + ' = <b>0</b></button>').join('') + '</div>';
+    h += '<h3>출력</h3><div data-k="out"></div><h3>진리표</h3><table data-k="tt"></table><div class="note">전선 색은 주황이 1, 파랑이 0이에요. 입력을 눌러 바꿔 보세요. 회로는 그림에서 읽은 대로이고, 이렇게 확인했어요. ' + esc(F.checked) + '</div>';
+    panel.innerHTML = h; const q = k => panel.querySelector('[data-k="' + k + '"]');
+    const rows = []; for (let k = 0; k < (1 << ins.length); k++) rows.push(ins.map((_, i) => (k >> (ins.length - 1 - i)) & 1));
+    q('tt').innerHTML = '<tr>' + ins.concat(outs).map(n => '<th class="n">' + sigHTML(F.names[n] || n) + '</th>').join('') + '</tr>' + rows.map((r, k) => { const v = logicEval(G, Object.fromEntries(ins.map((n, i) => [n, r[i]]))); return '<tr data-r="' + k + '">' + r.concat(outs.map(o => v[o])).map(x => '<td>' + x + '</td>').join('') + '</tr>'; }).join('');
+    function run(){ const v = logicEval(G, st);
+      F.segs.forEach((s, k) => segEls[k].setAttribute('stroke', s.net in v ? (v[s.net] ? '#e66100' : '#1f6fd1') : '#999'));
+      for (const n in netLab) netLab[n].textContent = n in v ? String(v[n]) : '';
+      q('out').innerHTML = outs.map(o => '<div><b>' + esc(F.names[o] || o) + '</b> = ' + v[o] + '</div>').join('');
+      const k = ins.reduce((a, n) => a * 2 + st[n], 0); q('tt').querySelectorAll('tr[data-r]').forEach(tr => tr.classList.toggle('hi', +tr.dataset.r === k));
+      q('sw').querySelectorAll('button').forEach(b => { b.classList.toggle('on', !!st[b.dataset.n]); b.textContent = (F.names[b.dataset.n] || b.dataset.n) + ' = ' + st[b.dataset.n]; }); }
+    q('sw').querySelectorAll('button').forEach(b => b.onclick = () => { st[b.dataset.n] ^= 1; run(); }); run();
+  }
+});
+function sizeLabels(){ document.querySelectorAll('svg').forEach(s => { if (!s.querySelector('text.lbl')) return; const vb = s.viewBox.baseVal, w = s.getBoundingClientRect().width; if (vb && vb.width && w) s.style.fontSize = (12.5 * vb.width / w) + 'px'; }); declutter(); }
+// a label that would overlap one already shown waits (voltages first, then currents): the figure stays readable at any size
+function declutter(){ document.querySelectorAll('svg').forEach(s => { const kept = []; s.querySelectorAll('text.lbl').forEach(t => { t.style.visibility = ''; if (!t.textContent) return; let b; try { b = t.getBBox(); } catch (e) { return; } const p = b.height * .15;
+  if (kept.some(k => b.x < k.x + k.width + p && k.x < b.x + b.width + p && b.y < k.y + k.height && k.y < b.y + b.height)) t.style.visibility = 'hidden'; else kept.push(b); }); }); }
+addEventListener('resize', sizeLabels); addEventListener('load', sizeLabels); setTimeout(sizeLabels, 0);
+</script></body></html>

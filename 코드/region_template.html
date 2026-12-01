@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>움직이는 PDF: 넓이와 영역</title>
+<style>
+:root{--card:var(--surface);--ink:var(--label);--sub:var(--label-2);--line:var(--sep);--blue:var(--accent);--acc:var(--accent);--reg:#e8590c;--strip:var(--accent)}
+.ov{position:absolute;overflow:hidden;touch-action:none}
+.tip{position:absolute;pointer-events:none;background:rgba(29,29,31,.88);color:#fff;font-size:12px;padding:3px 7px;border-radius:6px;white-space:nowrap;transform:translate(10px,-120%);display:none}
+.spark{width:100%;height:70px;display:block;margin-top:6px}
+</style></head><body class="rp">
+<header><h1>넓이와 영역을 움직여 보기</h1><p>그림에 인쇄된 식으로 다시 그린 곡선과 영역을 원래 그림 위에 겹쳤어요. 경계의 주황 손잡이를 끌거나 오른쪽에서 띠를 바꿔 보세요.</p></header>
+<main id="main"></main>
+<script>
+const D = __DATA__, NS = 'http://www.w3.org/2000/svg';
+const S = (t, a, p) => { const e = document.createElementNS(NS, t); for (const k in a) e.setAttribute(k, a[k]); if (p) p.appendChild(e); return e; };
+const H = (t, c, p, h) => { const e = document.createElement(t); if (c) e.className = c; if (h != null) e.innerHTML = h; if (p) p.appendChild(e); return e; };
+const esc = s => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;');
+const fmt = v => !isFinite(v) ? '-' : Math.abs(v) >= 1000 || (Math.abs(v) < 0.001 && v !== 0) ? v.toExponential(3) : (+v.toPrecision(4)).toString();
+const SAFE_JS = /^[0-9a-zA-Z_.+\-*\/(), ]*$/;
+function fnOf(js){ if (!js || !SAFE_JS.test(js) || /[a-zA-Z_]+/g.test(js.replace(/Math\.[a-zA-Z]+|\bx\b|[eE][+-]?\d/g, ''))) return null; try { return new Function('x', 'return ' + js + ';'); } catch (e) { return null; } }
+
+D.figs.forEach(F => {
+  const sec = H('section', null, document.getElementById('main'));
+  H('div', 'cap', sec, '<h2>' + esc(F.src.replace(/\.pdf$/i, '')) + '</h2><span>' + F.page_no + '쪽</span>');
+  const row = H('div', 'row', sec), sheet = H('div', 'sheet', row), img = H('img', null, sheet), panel = H('div', 'panel', row);
+  img.src = 'data:image/webp;base64,' + F.img; img.alt = F.page_no + '쪽';
+  const [rx0, ry0, rx1, ry1] = F.rect;
+  const ov = S('svg', {class: 'ov', viewBox: '0 0 ' + F.W + ' ' + F.H, preserveAspectRatio: 'none'}, sheet);
+  ov.style.cssText = 'left:' + 100 * rx0 / F.page_w + '%;top:' + 100 * ry0 / F.page_h + '%;width:' + 100 * (rx1 - rx0) / F.page_w + '%;height:' + 100 * (ry1 - ry0) / F.page_h + '%';
+  const tip = H('div', 'tip', sheet);
+  const X = x => F.ox + F.sx * x, Y = y => F.oy - F.sy * y, invX = px => (px - F.ox) / F.sx;
+  const px = () => ov.getBoundingClientRect().width / F.W;                     // screen px per picture px (handles stay finger-sized)
+  const gReg = S('g', {}, ov), gStrip = S('g', {}, ov), gCurve = S('g', {}, ov), gPts = S('g', {}, ov), gHandles = S('g', {}, ov), gHover = S('g', {}, ov);
+  const fns = F.curves.map(c => fnOf(c.js));
+  // curves drawn again from their equations (thin, on top of the printed ones)
+  F.curves.forEach(c => c.paths.forEach(p => S('path', {d: 'M' + p.map(q => X(q[0]).toFixed(1) + ' ' + Y(q[1]).toFixed(1)).join('L'), fill: 'none', stroke: '#0071e3', 'stroke-width': 1.6, 'stroke-opacity': .9, 'vector-effect': 'non-scaling-stroke'}, gCurve)));
+  F.points.forEach(p => { if (p.x == null || p.y == null) return; S('circle', {cx: X(p.x), cy: Y(p.y), r: 4, fill: 'none', stroke: '#0071e3', 'stroke-width': 1.5, 'vector-effect': 'non-scaling-stroke'}, gPts); });
+  const R = F.regions[0];
+  // ---------------------------------------------------------------- panel
+  let html = '';
+  if (R) {
+    html += '<h3>영역 ' + esc(R.between.map(b => b === 'x_axis' ? 'x축' : (F.curves.find(c => c.id === b) || {}).label || b).join(' 와 ')) + ' 사이</h3>' +
+      '<div class="mut">넓이 (a ~ b)</div><div class="big" data-k="area"></div><div class="mut" data-k="sum"></div>' +
+      (R.label ? '<div class="mut">그림에 인쇄된 값: ' + esc(R.label) + '</div>' : '') +
+      '<div class="ctl"><label><span>a (왼쪽 경계)</span><b data-k="av"></b></label><input type="range" data-k="a"></div>' +
+      '<div class="ctl"><label><span>b (오른쪽 경계)</span><b data-k="bv"></b></label><input type="range" data-k="b"></div>' +
+      '<div class="ctl"><label><span>띠로 쪼개기</span></label><div class="seg" data-k="mode"><button data-v="none" class="on">없음</button><button data-v="dx">세로 띠 (dx)</button><button data-v="dy">가로 띠 (dy)</button></div></div>' +
+      '<div class="ctl" data-k="nbox"><label><span>띠 개수 n</span><b data-k="nv"></b></label><input type="range" min="1" max="60" value="6" data-k="n">' +
+      '<div class="seg" data-k="rule" style="margin-top:6px"><button data-v="l">왼쪽 높이</button><button data-v="m" class="on">가운데 높이</button><button data-v="r">오른쪽 높이</button></div></div>' +
+      '<div class="ctl"><button class="btn" data-k="play">a에서 b까지 쓸어 보기</button></div>' +
+      '<div class="mut">a부터 x까지 쌓인 넓이 A(x)</div><svg class="spark" data-k="spark" viewBox="0 0 300 70" preserveAspectRatio="none"></svg>';
+  } else html += '<h3>곡선</h3><div class="mut">그림 위에 마우스를 올리면 그 x에서의 곡선 값을 보여 줘요.</div>';
+  html += '<label class="chk"><input type="checkbox" data-k="redraw" checked>식으로 다시 그린 곡선 보기 (파란 선)</label>';
+  const pv = Object.entries(F.params || {});
+  html += '<div class="note">' + F.curves.map(c => esc(c.label || c.id)).filter(Boolean).join(', ') + '. 곡선은 그림에 인쇄된 식(또는 쪽 글이 말한 함수)으로 다시 그렸고, 눈금 간격은 원본 선에 맞춰 찾았어요.' +
+    (pv.length ? ' ' + pv.map(([k, v]) => k + ' ≈ ' + fmt(v)).join(', ') + '는 그림에서 잰 값이에요.' : '') +
+    ((F.unit_x || []).length + (F.unit_y || []).length ? ' ' + [...F.unit_x, ...F.unit_y].join(', ') + '는 그림만으로 크기를 정할 수 없어 1로 두고, 길이와 넓이를 그 문자의 배수로 보여 줘요.' : '') +
+    ((F.unknown || []).length ? ' ' + F.unknown.join(', ') + '는 칠해진 범위가 끝나는 곳으로 잡았어요.' : '') +
+    (F.pinned ? '' : ' 이 그림은 눈금 간격이 하나로 정해지지 않아 숫자는 대략이에요.') + '</div>';
+  panel.innerHTML = html;
+  const q = k => panel.querySelector('[data-k="' + k + '"]');
+  q('redraw').onchange = e => gCurve.style.display = e.target.checked ? '' : 'none';
+  // ---------------------------------------------------------------- hover read-out
+  let drag = null;                                                              // declared before the hover handler (figures without a region use it too)
+  ov.addEventListener('pointermove', ev => { if (drag) return; const r = ov.getBoundingClientRect(), Xp = (ev.clientX - r.left) / r.width * F.W, x = invX(Xp);
+    gHover.innerHTML = ''; S('line', {x1: Xp, x2: Xp, y1: 0, y2: F.H, stroke: '#1d1d1f', 'stroke-opacity': .25, 'vector-effect': 'non-scaling-stroke'}, gHover);
+    const vals = F.curves.map((c, i) => fns[i] ? [c.label || c.id, fns[i](x)] : null).filter(v => v && isFinite(v[1]));
+    vals.forEach(v => { const y = Y(v[1]); if (y > -5 && y < F.H + 5) S('circle', {cx: Xp, cy: y, r: 4 / px(), fill: '#0071e3'}, gHover); });
+    tip.style.display = 'block'; tip.style.left = (ev.clientX - sheet.getBoundingClientRect().left) + 'px'; tip.style.top = (ev.clientY - sheet.getBoundingClientRect().top) + 'px';
+    tip.innerHTML = 'x = ' + fmt(x) + (vals.length ? '<br>' + vals.map(v => esc(v[0]) + ': ' + fmt(v[1])).join('<br>') : ''); });
+  ov.addEventListener('pointerleave', () => { gHover.innerHTML = ''; tip.style.display = 'none'; });
+  if (!R) return;
+  // ---------------------------------------------------------------- region model
+  const xs = F.xs, dx0 = xs[1] - xs[0], ok = xs.map((_, k) => R.low[k] != null && R.up[k] != null);
+  const okIdx = ok.map((v, k) => v ? k : -1).filter(k => k >= 0), xmin = xs[okIdx[0]], xmax = xs[okIdx[okIdx.length - 1]];
+  const at = (arr, x) => { const t = (x - xs[0]) / dx0, k = Math.floor(t); if (k < 0 || k >= xs.length - 1 || arr[k] == null || arr[k + 1] == null) return null; return arr[k] + (arr[k + 1] - arr[k]) * (t - k); };
+  const height = x => { const l = at(R.low, x), u = at(R.up, x); return l == null ? 0 : u - l; };
+  // boundaries given by explicit equations are integrated from the equations, with points packed towards both ends (x = a + (b-a)(1-cos(pi s))/2),
+  // which keeps an integrable blow-up at an end (1/sqrt(x-2) at x = 2) accurate; otherwise the sampled boundaries are used
+  const bf = (R.fn || []).map(id => id === 'x_axis' ? (x => 0) : id == null ? null : fns[F.curves.findIndex(c => c.id === id)] || null);
+  const exact = bf.length === 2 && bf[0] && bf[1];
+  const area = (a, b) => { if (b <= a) return 0;
+    if (exact) { const n = 4000; let s = 0; for (let i = 0; i < n; i++) { const t = (i + .5) / n, x = a + (b - a) * (1 - Math.cos(Math.PI * t)) / 2, w = (b - a) * Math.PI / 2 * Math.sin(Math.PI * t) / n, v = Math.abs(bf[1](x) - bf[0](x)); if (isFinite(v)) s += v * w; } return s; }
+    const n = Math.max(20, Math.ceil((b - a) / dx0) * 2), h = (b - a) / n; let s = 0; for (let i = 0; i <= n; i++) s += (i === 0 || i === n ? .5 : 1) * height(a + i * h); return s * h; };
+  const ux = (F.unit_x || []).join(' '), ua = [...(F.unit_x || []), ...(F.unit_y || [])].join(' ');
+  const fx = v => fmt(v) + (ux ? ' ' + ux : ''), fa = v => fmt(v) + (ua ? ' ' + ua : '');
+  const lo = exact ? Math.min(xmin, R.a) : xmin, hi = exact ? Math.max(xmax, R.b) : xmax;   // with the equations the bounds may sit right on an asymptote
+  let a = Math.max(R.a, lo), b = Math.min(R.b, hi), mode = 'none', rule = 'm', n = 6, playing = null;
+  const sa = q('a'), sb = q('b');
+  [sa, sb].forEach(s => { s.min = lo; s.max = hi; s.step = (hi - lo) / 1000; });
+  sa.value = a; sb.value = b;
+  // handles at a and b on the figure
+  const hA = S('g', {style: 'cursor:ew-resize'}, gHandles), hB = S('g', {style: 'cursor:ew-resize'}, gHandles);
+  [hA, hB].forEach((h, i) => { S('line', {y1: 0, y2: F.H, stroke: '#e8590c', 'stroke-width': 2, 'stroke-dasharray': '6 4', 'vector-effect': 'non-scaling-stroke'}, h); S('circle', {r: 9, fill: '#e8590c', stroke: '#fff', 'stroke-width': 2, 'vector-effect': 'non-scaling-stroke'}, h); S('text', {fill: '#fff', 'font-size': 11, 'text-anchor': 'middle', 'dominant-baseline': 'central', 'font-weight': 700}, h).textContent = i ? 'b' : 'a';
+    h.addEventListener('pointerdown', ev => { drag = i ? 'b' : 'a'; ov.setPointerCapture(ev.pointerId); ev.preventDefault(); }); });
+  ov.addEventListener('pointermove', ev => { if (!drag) return; const r = ov.getBoundingClientRect(); let x = invX((ev.clientX - r.left) / r.width * F.W); x = Math.min(hi, Math.max(lo, x));
+    if (drag === 'a') a = Math.min(x, b); else b = Math.max(x, a); sa.value = a; sb.value = b; draw(); });
+  ov.addEventListener('pointerup', () => { drag = null; });
+  sa.oninput = () => { a = Math.min(+sa.value, b); draw(); }; sb.oninput = () => { b = Math.max(+sb.value, a); draw(); };
+  q('n').oninput = e => { n = +e.target.value; draw(); };
+  q('mode').querySelectorAll('button').forEach(bt => bt.onclick = () => { mode = bt.dataset.v; q('mode').querySelectorAll('button').forEach(o => o.classList.toggle('on', o === bt)); draw(); });
+  q('rule').querySelectorAll('button').forEach(bt => bt.onclick = () => { rule = bt.dataset.v; q('rule').querySelectorAll('button').forEach(o => o.classList.toggle('on', o === bt)); draw(); });
+  q('play').onclick = () => { if (playing) { cancelAnimationFrame(playing); playing = null; q('play').classList.remove('on'); return; }
+    const b0 = b, a0 = a, t0 = performance.now(), dur = 3500; q('play').classList.add('on');
+    const step = t => { const f = Math.min(1, (t - t0) / dur); b = a0 + (b0 - a0) * f; sb.value = b; draw(); if (f < 1) playing = requestAnimationFrame(step); else { playing = null; q('play').classList.remove('on'); } };
+    playing = requestAnimationFrame(step); };
+  function regionPath(a, b){ const pts = [], back = []; const m = Math.max(2, Math.ceil((b - a) / dx0)); for (let i = 0; i <= m; i++) { const x = a + (b - a) * i / m, l = at(R.low, x), u = at(R.up, x); if (l == null) continue; pts.push(X(x).toFixed(1) + ' ' + Y(u).toFixed(1)); back.push(X(x).toFixed(1) + ' ' + Y(l).toFixed(1)); }
+    return pts.length ? 'M' + pts.join('L') + 'L' + back.reverse().join('L') + 'Z' : ''; }
+  function draw(){
+    gReg.innerHTML = ''; gStrip.innerHTML = '';
+    S('path', {d: regionPath(a, b), fill: '#e8590c', 'fill-opacity': .22, stroke: '#e8590c', 'stroke-width': 1.5, 'vector-effect': 'non-scaling-stroke'}, gReg);
+    let sum = null;
+    if (mode === 'dx') { const w = (b - a) / n; sum = 0;
+      for (let i = 0; i < n; i++) { const x0 = a + i * w, xm = rule === 'l' ? x0 : rule === 'r' ? x0 + w : x0 + w / 2, l = at(R.low, xm), u = at(R.up, xm); if (l == null) continue; sum += (u - l) * w;
+        S('rect', {x: X(x0), width: F.sx * w, y: Y(u), height: Math.max(0, F.sy * (u - l)), fill: '#0071e3', 'fill-opacity': .18, stroke: '#0071e3', 'stroke-width': 1, 'vector-effect': 'non-scaling-stroke'}, gStrip); } }
+    if (mode === 'dy') { let ylo = Infinity, yhi = -Infinity; for (let k = 0; k < xs.length; k++) if (ok[k] && xs[k] >= a && xs[k] <= b) { ylo = Math.min(ylo, R.low[k]); yhi = Math.max(yhi, R.up[k]); }
+      if (isFinite(ylo)) { const h = (yhi - ylo) / n; sum = 0;
+        for (let i = 0; i < n; i++) { const yc = ylo + (i + .5) * h; let run = null; const segs = [];
+          for (let k = 0; k < xs.length; k++) { const inside = ok[k] && xs[k] >= a && xs[k] <= b && R.low[k] <= yc && yc <= R.up[k]; if (inside && run == null) run = xs[k]; if (!inside && run != null) { segs.push([run, xs[k - 1]]); run = null; } }
+          if (run != null) segs.push([run, Math.min(b, xs[xs.length - 1])]);
+          segs.forEach(([u0, u1]) => { sum += (u1 - u0) * h; S('rect', {x: X(u0), width: Math.max(0, F.sx * (u1 - u0)), y: Y(yc + h / 2), height: F.sy * h, fill: '#0071e3', 'fill-opacity': .18, stroke: '#0071e3', 'stroke-width': 1, 'vector-effect': 'non-scaling-stroke'}, gStrip); }); } } }
+    q('nbox').style.display = mode === 'none' ? 'none' : ''; q('rule').style.display = mode === 'dx' ? '' : 'none';
+    const A_ = area(a, b); q('area').textContent = '≈ ' + fa(A_); q('sum').textContent = sum == null ? '' : '띠 ' + n + '개의 합 ≈ ' + fa(sum) + ' (차이 ' + fmt(sum - A_) + ')';
+    q('av').textContent = fx(a); q('bv').textContent = fx(b); q('nv').textContent = n;
+    [[hA, a], [hB, b]].forEach(([h, x]) => { const k = 1 / px(); h.setAttribute('transform', 'translate(' + X(x) + ',0)'); h.querySelector('circle').setAttribute('cy', F.H - 14 * k); h.querySelector('circle').setAttribute('r', 9 * k);
+      h.querySelector('text').setAttribute('y', F.H - 14 * k); h.querySelector('text').setAttribute('font-size', 11 * k); });
+    // A(x) from a to the right end of the region
+    const sp = q('spark'); sp.innerHTML = ''; const xe = xmax, m = 120, vals = []; for (let i = 0; i <= m; i++) vals.push(area(a, a + (xe - a) * i / m));
+    const vmax = Math.max(...vals.map(Math.abs), 1e-9); S('path', {d: 'M' + vals.map((v, i) => (300 * i / m).toFixed(1) + ' ' + (66 - 60 * v / vmax).toFixed(1)).join('L'), fill: 'none', stroke: '#e8590c', 'stroke-width': 2}, sp);
+    const bx = 300 * (b - a) / Math.max(xe - a, 1e-9); S('line', {x1: bx, x2: bx, y1: 0, y2: 70, stroke: '#1d1d1f', 'stroke-opacity': .4}, sp);
+  }
+  new ResizeObserver(draw).observe(ov); draw();
+});
+</script></body></html>

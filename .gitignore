@@ -1,0 +1,19 @@
+# uploaded PDFs, results and the spending record
+시연서비스/data/
+# keys and local settings: never commit
+.anthropic_key*
+*.key
+.env
+.env.*
+# folders and settings of one computer
+*.local.txt
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+# editors and OS
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini

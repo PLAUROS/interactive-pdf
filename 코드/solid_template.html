@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>움직이는 PDF: 입체와 다중적분</title>
+<script src="plotly.min.js"></script>
+<style>
+:root{--bg:#f5f5f7;--card:#fff;--ink:#1d1d1f;--sub:#6e6e73;--line:#d2d2d7;--acc:#0071e3}
+*{box-sizing:border-box}body{margin:0;font:14px/1.55 -apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo","Malgun Gothic",sans-serif;background:var(--bg);color:var(--ink)}
+header{padding:18px 24px 6px;max-width:1320px;margin:0 auto}header h1{font-size:20px;margin:0 0 4px}header p{margin:0;color:var(--sub)}
+section{max-width:1320px;margin:18px auto 34px;padding:0 24px}
+.cap{display:flex;gap:10px;align-items:baseline;margin-bottom:8px}.cap h2{font-size:16px;margin:0}.cap span{color:var(--sub);font-size:12.5px}
+.row{display:grid;grid-template-columns:minmax(0,.8fr) minmax(0,1.2fr) 300px;gap:16px;align-items:start}
+.orig{background:#fff;border-radius:8px;box-shadow:0 1px 5px rgba(0,0,0,.1);padding:8px}.orig img{width:100%;display:block}.orig .mut{margin-top:6px}
+.plot{background:#fff;border-radius:8px;box-shadow:0 1px 5px rgba(0,0,0,.1);height:460px}
+.panel{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px}
+.panel h3{font-size:13px;margin:0 0 6px;color:var(--sub);font-weight:600}
+.big{font-size:21px;font-weight:650;margin:2px 0}.mut{color:var(--sub);font-size:12.5px}
+.ctl{margin:12px 0}.ctl label{display:flex;justify-content:space-between;font-size:13px;margin-bottom:3px}
+input[type=range]{width:100%}
+.seg{display:flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}.seg button{flex:1;border:0;background:#fff;padding:6px 4px;font:inherit;font-size:12.5px;cursor:pointer;color:var(--ink)}
+.seg button.on{background:var(--ink);color:#fff}
+.btn{border:1px solid var(--line);background:#fff;border-radius:8px;padding:6px 12px;font:inherit;cursor:pointer}
+.chk{display:flex;gap:6px;align-items:center;font-size:13px;margin:6px 0}
+.note{font-size:12px;color:var(--sub);margin-top:10px;line-height:1.5}
+@media (max-width:1100px){.row{grid-template-columns:1fr}}
+</style></head><body>
+<header><h1>입체를 돌려 보고 잘라 보기</h1><p>왼쪽은 강의 자료의 원래 그림, 가운데는 그림의 식으로 다시 그린 입체예요. 끌어서 돌리고, 오른쪽에서 단면을 움직여 보세요.</p></header>
+<main id="main"></main>
+<script>
+const D = __DATA__;
+const H = (t, c, p, h) => { const e = document.createElement(t); if (c) e.className = c; if (h != null) e.innerHTML = h; if (p) p.appendChild(e); return e; };
+const esc = s => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;');
+const fmt = v => !isFinite(v) ? '-' : Math.abs(v) < 5e-5 ? '0' : (+v.toPrecision(4)).toString();
+const VARS = ['x', 'y', 'z', 'r', 'theta', 'phi', 'rho'];
+function fn(js){ const rest = String(js).replace(/Math\.[A-Za-z]+/g, '').replace(/\b(x|y|z|r|theta|phi|rho)\b/g, '').replace(/[0-9.]+e[+-]?\d+/g, '');
+  if (!/^[0-9.+\-*\/(), ]*$/.test(rest)) throw new Error('unsafe ' + js); return new Function(...VARS, 'return (' + js + ');'); }
+const lin = (a, b, n) => Array.from({length: n}, (_, i) => a + (b - a) * i / (n - 1));
+const CAMERA = {eye: {x: 1.75, y: 0.95, z: 0.75}, up: {x: 0, y: 0, z: 1}, projection: {type: 'orthographic'}};   // the textbook angle: x towards the reader, y to the right, z up
+
+function model(S){
+  if (S.type === 'z_between') {
+    const O = S.over, zf = fn(S.z_from), zt = fn(S.z_to);
+    let xy, inD, jac;
+    if (O.type === 'rect') { const a = fn(O.x[0])(), b = fn(O.x[1])(), c = fn(O.y[0])(), d = fn(O.y[1])();
+      xy = (u, v) => [a + (b - a) * u, c + (d - c) * v]; inD = (x, y) => x >= a && x <= b && y >= c && y <= d; jac = () => (b - a) * (d - c); }
+    else if (O.type === 'x_simple') { const a = fn(O.x[0])(), b = fn(O.x[1])(), g1 = fn(O.y[0]), g2 = fn(O.y[1]);
+      xy = (u, v) => { const x = a + (b - a) * u, l = g1(x), h = g2(x); return [x, l + (h - l) * v]; }; inD = (x, y) => x >= a && x <= b && y >= g1(x) && y <= g2(x); jac = (u) => { const x = a + (b - a) * u; return (b - a) * (g2(x) - g1(x)); }; }
+    else if (O.type === 'y_simple') { const c = fn(O.y[0])(), d = fn(O.y[1])(), h1 = fn(O.x[0]), h2 = fn(O.x[1]);
+      xy = (u, v) => { const y = c + (d - c) * v, l = h1(0, y), h = h2(0, y); return [l + (h - l) * u, y]; }; inD = (x, y) => y >= c && y <= d && x >= h1(0, y) && x <= h2(0, y); jac = (u, v) => { const y = c + (d - c) * v; return (d - c) * (h2(0, y) - h1(0, y)); }; }
+    else { const a = fn(O.theta[0])(), b = fn(O.theta[1])(), r1 = fn(O.r[0]), r2 = fn(O.r[1]);
+      const R = (u, v) => { const t = a + (b - a) * u, l = r1(0, 0, 0, 0, t), h = r2(0, 0, 0, 0, t); return [t, l + (h - l) * v, h - l]; };
+      xy = (u, v) => { const [t, r] = R(u, v); return [r * Math.cos(t), r * Math.sin(t)]; };
+      inD = (x, y) => { let t = Math.atan2(y, x); while (t < a) t += 2 * Math.PI; while (t > b) t -= 2 * Math.PI; if (t < a) return false; const r = Math.hypot(x, y); return r >= r1(0, 0, 0, 0, t) && r <= r2(0, 0, 0, 0, t); };
+      jac = (u, v) => { const [t, r, w] = R(u, v); return (b - a) * w * r; }; }
+    const n = 160; let V = 0;
+    for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) { const u = (i + .5) / n, v = (j + .5) / n, [x, y] = xy(u, v); V += (zt(x, y) - zf(x, y)) * jac(u, v) / (n * n); }
+    return {kind: 'z', xy, inD, zf, zt, V, jac};
+  }
+  const r1 = fn(S.rho[0]), r2 = fn(S.rho[1]), p1 = fn(S.phi[0])(), p2 = fn(S.phi[1])(), t1 = fn(S.theta[0])(), t2 = fn(S.theta[1])();
+  const n = 200; let V = 0;
+  for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) { const ph = p1 + (p2 - p1) * (i + .5) / n, th = t1 + (t2 - t1) * (j + .5) / n, a = r1(0, 0, 0, 0, th, ph), b = r2(0, 0, 0, 0, th, ph);
+    V += (b ** 3 - a ** 3) / 3 * Math.sin(ph) * (p2 - p1) * (t2 - t1) / (n * n); }
+  return {kind: 's', r1, r2, p1, p2, t1, t2, V};
+}
+
+function surfaces(M){
+  const T = [], col = (c, o) => ({type: 'surface', showscale: false, opacity: o, colorscale: [[0, c], [1, c]], lighting: {ambient: .75, diffuse: .5, specular: .15}, hoverinfo: 'skip'});
+  const grid = (nu, nv, f) => { const X = [], Y = [], Z = []; for (let j = 0; j < nv; j++) { const rx = [], ry = [], rz = []; for (let i = 0; i < nu; i++) { const p = f(i / (nu - 1), j / (nv - 1)); rx.push(p[0]); ry.push(p[1]); rz.push(p[2]); } X.push(rx); Y.push(ry); Z.push(rz); } return {x: X, y: Y, z: Z}; };
+  if (M.kind === 'z') {
+    T.push(Object.assign(col('#4a90d9', .9), grid(48, 48, (u, v) => { const [x, y] = M.xy(u, v); return [x, y, M.zt(x, y)]; })));
+    T.push(Object.assign(col('#9cc3ea', .55), grid(48, 48, (u, v) => { const [x, y] = M.xy(u, v); return [x, y, M.zf(x, y)]; })));
+    [[t => [t, 0]], [t => [t, 1]], [t => [0, t]], [t => [1, t]]].forEach(([e]) => T.push(Object.assign(col('#b9d6f2', .55), grid(48, 2, (u, s) => { const [x, y] = M.xy(...e(u)); return [x, y, M.zf(x, y) + (M.zt(x, y) - M.zf(x, y)) * s]; }))));
+  } else {
+    const P = (rho, ph, th) => [rho * Math.sin(ph) * Math.cos(th), rho * Math.sin(ph) * Math.sin(th), rho * Math.cos(ph)];
+    T.push(Object.assign(col('#4a90d9', .85), grid(64, 40, (u, v) => { const th = M.t1 + (M.t2 - M.t1) * u, ph = M.p1 + (M.p2 - M.p1) * v; return P(M.r2(0, 0, 0, 0, th, ph), ph, th); })));
+    T.push(Object.assign(col('#9cc3ea', .6), grid(64, 24, (u, s) => { const th = M.t1 + (M.t2 - M.t1) * u, ph = M.p2, a = M.r1(0, 0, 0, 0, th, ph), b = M.r2(0, 0, 0, 0, th, ph); return P(a + (b - a) * s, ph, th); })));
+  }
+  return T;
+}
+
+function section(M, axis, c){
+  // the cut x = c (or y = c): along the other variable, the part inside D, from z_from to z_to; its area A(c)
+  let lo = Infinity, hi = -Infinity; for (let i = 0; i <= 60; i++) for (let j = 0; j <= 60; j++) { const p = M.xy(i / 60, j / 60), w = axis === 'x' ? p[1] : p[0]; lo = Math.min(lo, w); hi = Math.max(hi, w); }
+  const m = 300, h = (hi - lo) / m, top = [], bot = []; let A = 0;
+  for (let k = 0; k <= m; k++) { const w = lo + k * h, x = axis === 'x' ? c : w, y = axis === 'x' ? w : c; if (!M.inD(x, y)) continue; const z0 = M.zf(x, y), z1 = M.zt(x, y); if (!isFinite(z0) || !isFinite(z1)) continue; top.push([x, y, z1]); bot.push([x, y, z0]); A += (z1 - z0) * h; }
+  if (top.length < 2) return {traces: [], A: 0};
+  const sx = [top.map(p => p[0]), bot.map(p => p[0])], sy = [top.map(p => p[1]), bot.map(p => p[1])], sz = [top.map(p => p[2]), bot.map(p => p[2])];
+  const loop = top.concat(bot.slice().reverse(), [top[0]]);
+  return {A, traces: [{type: 'surface', x: sx, y: sy, z: sz, showscale: false, colorscale: [[0, '#e8590c'], [1, '#e8590c']], opacity: .85, hoverinfo: 'skip'},
+    {type: 'scatter3d', mode: 'lines', x: loop.map(p => p[0]), y: loop.map(p => p[1]), z: loop.map(p => p[2]), line: {color: '#b33f00', width: 5}, hoverinfo: 'skip'}]};
+}
+
+D.figs.forEach(F => {
+  const sec = H('section', null, document.getElementById('main'));
+  H('div', 'cap', sec, '<h2>' + esc(F.title) + '</h2><span>' + esc(F.src.replace(/\.pdf$/i, '')) + ' · ' + F.page + '쪽</span>');
+  const row = H('div', 'row', sec), orig = H('div', 'orig', row), plot = H('div', 'plot', row), panel = H('div', 'panel', row);
+  orig.innerHTML = '<img alt="원래 그림" src="data:image/png;base64,' + F.img + '"><div class="mut">원래 그림 (그림에 인쇄된 것: ' + esc(F.printed) + ')</div>';
+  let M; try { M = model(F.solid); } catch (e) { panel.innerHTML = '<div class="mut">식을 읽지 못했어요. ' + esc(e.message) + '</div>'; return; }
+  const isZ = M.kind === 'z';
+  panel.innerHTML = '<h3>부피</h3><div class="big">≈ ' + fmt(M.V) + '</div>' + (M.V < 0 ? '<div class="mut">곡면이 xy 평면 아래에 있어 부호가 음수예요.</div>' : '') +
+    '<div class="ctl"><button class="btn" data-k="view">원래 그림 시점으로</button></div>' +
+    (isZ ? '<div class="ctl"><label><span>단면 자르기</span></label><div class="seg" data-k="axis"><button data-v="none" class="on">없음</button><button data-v="x">x = c</button><button data-v="y">y = c</button></div></div>' +
+      '<div class="ctl" data-k="cbox" style="display:none"><label><span>c</span><b data-k="cv"></b></label><input type="range" data-k="c" min="0" max="1" step="0.002" value="0.5"><div class="mut" data-k="A"></div></div>' +
+      '<label class="chk"><input type="checkbox" data-k="solid" checked>입체 보이기</label>' : '') +
+    '<div class="note">입체는 그림에 인쇄된 식과 경계로 다시 그렸어요. 원래 그림 위에 겹치지는 않고, 처음 시점만 교과서 그림처럼 x축이 앞으로, z축이 위로 오게 맞췄습니다. 마우스로 끌어 돌리고, 휠로 확대합니다.</div>';
+  const q = k => panel.querySelector('[data-k="' + k + '"]');
+  const base = surfaces(M); let extra = [], showSolid = true, axis = 'none', cu = .5;
+  const layout = {margin: {l: 0, r: 0, t: 0, b: 0}, showlegend: false, scene: {camera: CAMERA, aspectmode: 'cube',
+    xaxis: {title: 'x', zeroline: true}, yaxis: {title: 'y', zeroline: true}, zaxis: {title: 'z', zeroline: true}}};
+  let ready = false;
+  const draw = () => { const solid = showSolid ? base : base.map(t => Object.assign({}, t, {opacity: .12}));
+    if (ready) Plotly.react(plot, solid.concat(extra), Object.assign({}, layout, {scene: Object.assign({}, layout.scene, {camera: plot.layout.scene.camera})}));
+    else { Plotly.newPlot(plot, solid.concat(extra), layout, {displaylogo: false, responsive: true}); ready = true; } };
+  const io = new IntersectionObserver(es => { if (es[0].isIntersecting && !ready) { draw(); io.disconnect(); } }, {rootMargin: '200px'}); io.observe(plot);
+  q('view').onclick = () => { if (ready) Plotly.relayout(plot, {'scene.camera': CAMERA}); };
+  if (!isZ) return;
+  let ext = null;
+  const range = ax => { if (ext) return ext[ax]; let a = [Infinity, -Infinity], b = [Infinity, -Infinity]; for (let i = 0; i <= 60; i++) for (let j = 0; j <= 60; j++) { const [x, y] = M.xy(i / 60, j / 60); a = [Math.min(a[0], x), Math.max(a[1], x)]; b = [Math.min(b[0], y), Math.max(b[1], y)]; } ext = {x: a, y: b}; return ext[ax]; };
+  const cut = () => { if (axis === 'none') { extra = []; q('cbox').style.display = 'none'; draw(); return; } q('cbox').style.display = '';
+    const [lo, hi] = range(axis), c = lo + (hi - lo) * cu, s = section(M, axis, c); extra = s.traces; q('cv').textContent = axis + ' = ' + fmt(c);
+    q('A').textContent = '단면의 넓이 A(' + fmt(c) + ') ≈ ' + fmt(s.A) + '  (이 넓이를 ' + axis + '에 대해 적분하면 부피)'; draw(); };
+  q('axis').querySelectorAll('button').forEach(b => b.onclick = () => { axis = b.dataset.v; q('axis').querySelectorAll('button').forEach(o => o.classList.toggle('on', o === b)); cut(); });
+  q('c').oninput = e => { cu = +e.target.value; cut(); };
+  q('solid').onchange = e => { showSolid = e.target.checked; draw(); };
+});
+</script></body></html>

@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>움직이는 PDF: 슬라이드 위의 입체</title>
+<style>
+:root{--card:var(--surface);--ink:var(--label);--sub:var(--label-2);--line:var(--sep);--blue:var(--accent)}
+.ov{position:absolute;overflow:hidden}
+.eq{font-family:"Cambria Math","Times New Roman",serif;font-size:15.5px;line-height:1.3;margin:8px 0 4px;display:flex;flex-wrap:wrap;align-items:center;column-gap:3px;row-gap:6px}.ig{display:inline-flex;align-items:center}.is{font-size:28px;line-height:1;font-style:normal}.il{display:inline-flex;flex-direction:column;justify-content:space-between;font-size:11.5px;line-height:1.15;height:38px;margin:0 3px 0 0}.cc{color:#0071e3}.eq .tx{font:12.5px/1.45 -apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo","Malgun Gothic",sans-serif;color:var(--sub);flex-basis:100%}
+</style></head><body class="rp">
+<header><h1>슬라이드 위에서 부피 채워 보기</h1><p>그림의 식으로 다시 만든 입체를 원래 그림의 시점 그대로 겹쳤어요. 아래에서부터 채우거나 단면으로 잘라 보면 채운 부피가 함께 보여요.</p></header>
+<main id="main"></main>
+<script>
+const D = __DATA__, NS = 'http://www.w3.org/2000/svg';
+const S_ = (t, a, p) => { const e = document.createElementNS(NS, t); for (const k in a) e.setAttribute(k, a[k]); if (p) p.appendChild(e); return e; };
+const H = (t, c, p, h) => { const e = document.createElement(t); if (c) e.className = c; if (h != null) e.innerHTML = h; if (p) p.appendChild(e); return e; };
+const esc = s => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;');
+const fmt = v => !isFinite(v) ? '-' : Math.abs(v) < 5e-5 ? '0' : (+v.toPrecision(4)).toString();
+/*__MODEL__*/
+D.figs.forEach(F => {
+  const sec = H('section', null, document.getElementById('main'));
+  H('div', 'cap', sec, '<h2>' + esc(F.title) + '</h2><span>' + esc(F.src.replace(/\.pdf$/i, '')) + ', ' + F.page + '쪽, 원본 윤곽과 겹침 ' + Math.round(100 * F.on) + '%</span>');
+  const row = H('div', 'row', sec), sheet = H('div', 'sheet', row), img = H('img', null, sheet), panel = H('div', 'panel', row);
+  img.src = 'data:image/webp;base64,' + F.page_img; img.alt = F.page + '쪽';
+  const [rx0, ry0, rx1, ry1] = F.rect, ov = S_('svg', {class: 'ov', viewBox: '0 0 ' + F.W + ' ' + F.H, preserveAspectRatio: 'none'}, sheet);
+  ov.style.cssText = 'left:' + 100 * rx0 / F.page_w + '%;top:' + 100 * ry0 / F.page_h + '%;width:' + 100 * (rx1 - rx0) / F.page_w + '%;height:' + 100 * (ry1 - ry0) / F.page_h + '%';
+  const p = F.proj, w3 = p.length >= 11 ? p.slice(8, 11) : [0, 0, 0], WP = F.bend;
+  // the solid stays exact; only where it is shown follows the drawing: a small stretch along each axis, different at its two ends,
+  // when the drawing is not to scale (solid_fit.bend_fit)
+  const bend = (x, y, z) => { if (!WP) return [x, y, z]; return [x, y, z].map((t, j) => { const u = t / WP.L[j]; return t + WP.L[j] * (WP.c[j][0] * u + WP.c[j][1] * u * u); }); };
+  const pr = (x0, y0, z0) => { const [x, y, z] = bend(x0, y0, z0), d = 1 + w3[0] * x + w3[1] * y + w3[2] * z;
+    return [(p[0] * x + p[1] * y + p[2] * z + p[6]) / d, (p[3] * x + p[4] * y + p[5] * z + p[7]) / d]; };
+  // depth: the direction the drawing's projection collapses (its null vector), oriented so that +x (towards the reader) is near
+  let n = [p[1] * p[5] - p[2] * p[4], p[2] * p[3] - p[0] * p[5], p[0] * p[4] - p[1] * p[3]]; if (n[0] < 0) n = n.map(v => -v);
+  const depth = q => n[0] * q[0] + n[1] * q[1] + n[2] * q[2];
+  let M; try { M = model(F.solid); } catch (e) { panel.innerHTML = '<div class="mut">식을 읽지 못했어요.</div>'; return; }
+  const gSolid = S_('g', {}, ov), gCut = S_('g', {}, ov);
+  const quads = (f, nu, nv) => { const Q = []; for (let i = 0; i < nu; i++) for (let j = 0; j < nv; j++) { const c = [[i, j], [i + 1, j], [i + 1, j + 1], [i, j + 1]].map(([a, b]) => f(a / nu, b / nv)); if (c.every(q => q.every(isFinite))) Q.push(c); } return Q; };
+  const poly = (g, c, fill, op, stroke, sw) => S_('polygon', {points: c.map(q => pr(...q).map(v => v.toFixed(1)).join(',')).join(' '), fill, 'fill-opacity': op, stroke: stroke || 'none', 'stroke-width': sw || 0, 'vector-effect': 'non-scaling-stroke', 'stroke-linejoin': 'round'}, g);
+  const drawFaces = (g, faces, fill, op, stroke) => faces.map(c => [c, c.reduce((s, q) => s + depth(q), 0) / c.length]).sort((a, b) => a[1] - b[1]).forEach(([c]) => poly(g, c, fill, op, stroke, stroke ? 1 : 0));
+  // ---------------------------------------------------------------- the solid as a membership test, its z range, horizontal slice areas
+  let inside, zlo = Infinity, zhi = -Infinity;
+  const NG = 120;
+  if (M.kind === 'z') {
+    inside = (x, y, z) => M.inD(x, y) && z >= M.zf(x, y) && z <= M.zt(x, y);
+    for (let i = 0; i <= 40; i++) for (let j = 0; j <= 40; j++) { const [x, y] = M.xy(i / 40, j / 40), a = M.zf(x, y), b = M.zt(x, y); if (isFinite(a)) zlo = Math.min(zlo, a); if (isFinite(b)) zhi = Math.max(zhi, b); }
+  } else {
+    inside = (x, y, z) => { const rho = Math.hypot(x, y, z); if (rho === 0) return true; const ph = Math.acos(Math.max(-1, Math.min(1, z / rho))); let th = Math.atan2(y, x); while (th < M.t1) th += 2 * Math.PI; while (th > M.t2) th -= 2 * Math.PI;
+      return ph >= M.p1 && ph <= M.p2 && th >= M.t1 && rho >= M.r1(0, 0, 0, 0, th, ph) && rho <= M.r2(0, 0, 0, 0, th, ph); };
+    for (let i = 0; i <= 60; i++) for (let j = 0; j <= 30; j++) { const ph = M.p1 + (M.p2 - M.p1) * i / 60, th = M.t1 + (M.t2 - M.t1) * j / 30, r = M.r2(0, 0, 0, 0, th, ph), z = r * Math.cos(ph); zlo = Math.min(zlo, z, 0); zhi = Math.max(zhi, z); }
+  }
+  // V below the level c: z_between from its own grid (exact boundaries), spherical from rho-phi-theta cells
+  const volBelow = c => { let V = 0;
+    if (M.kind === 'z') { for (let i = 0; i < NG; i++) for (let j = 0; j < NG; j++) { const u = (i + .5) / NG, v = (j + .5) / NG, [x, y] = M.xy(u, v), a = M.zf(x, y), b = Math.min(M.zt(x, y), c); if (b > a) V += (b - a) * M.jac(u, v) / NG / NG; } return V; }
+    const n = 90; for (let i = 0; i < n; i++) for (let j = 0; j < 40; j++) for (let k = 0; k < 40; k++) { const ph = M.p1 + (M.p2 - M.p1) * (i + .5) / n, th = M.t1 + (M.t2 - M.t1) * (j + .5) / 40, a = M.r1(0, 0, 0, 0, th, ph), b = M.r2(0, 0, 0, 0, th, ph), rho = a + (b - a) * (k + .5) / 40;
+      if (rho * Math.cos(ph) <= c) V += rho * rho * Math.sin(ph) * (b - a) / 40 * (M.p2 - M.p1) / n * (M.t2 - M.t1) / 40; } return V; };
+  // ---------------------------------------------------------------- the solid drawn over the picture (orange)
+  const solidFaces = [];
+  if (M.kind === 'z') {
+    solidFaces.push(...quads((u, v) => { const [x, y] = M.xy(u, v); return [x, y, M.zt(x, y)]; }, 28, 28));
+    [t => [t, 0], t => [t, 1], t => [0, t], t => [1, t]].forEach(e => solidFaces.push(...quads((u, s) => { const [x, y] = M.xy(...e(u)); return [x, y, M.zf(x, y) + (M.zt(x, y) - M.zf(x, y)) * s]; }, 28, 1)));
+  } else {
+    const P3 = (rho, ph, th) => [rho * Math.sin(ph) * Math.cos(th), rho * Math.sin(ph) * Math.sin(th), rho * Math.cos(ph)];
+    solidFaces.push(...quads((u, v) => { const th = M.t1 + (M.t2 - M.t1) * v, ph = M.p1 + (M.p2 - M.p1) * u; return P3(M.r2(0, 0, 0, 0, th, ph), ph, th); }, 24, 36));
+    solidFaces.push(...quads((u, v) => { const th = M.t1 + (M.t2 - M.t1) * v, ph = M.p2, R = M.r2(0, 0, 0, 0, th, ph); return P3(R * u, ph, th); }, 12, 36));
+  }
+  drawFaces(gSolid, solidFaces, '#e8590c', .16);
+  // ---------------------------------------------------------------- panel
+  const I = F.integ || {cut: {}};
+  const ig = (lims, body, live) => lims.map((l, k) => '<span class="ig"><span class="is">∫</span><span class="il"><span>' + (k === 0 && live != null ? '<b class="cc">' + fmt(live) + '</b>' : esc(l.hi)) + '</span><span>' + esc(l.lo) + '</span></span></span>').join('') + '<span>' + esc(body) + '</span>';
+  panel.innerHTML = '<h3>부피</h3><div class="big">≈ ' + fmt(M.V) + '</div>' + (I.full ? '<div class="eq">V =&nbsp;' + ig(I.full, I.body) + (I.exact ? '&nbsp;= ' + esc(I.exact) : '') + '</div>' : '') +
+    '<label class="chk"><input type="checkbox" data-k="show" checked>다시 만든 입체 겹쳐 보기 (주황)</label>' +
+    '<div class="ctl"><label><span>보기</span></label><div class="seg" data-k="mode"><button data-v="fill" class="on">부피 채우기</button>' + (M.kind === 'z' ? '<button data-v="x">단면 x = c</button><button data-v="y">단면 y = c</button>' : '') + '</div></div>' +
+    '<div class="ctl"><label><span data-k="clab">채운 높이 z</span><b data-k="cv"></b></label><input type="range" data-k="c" min="0" max="1" step="0.002" value="0.5">' +
+    '<div class="big" data-k="V" style="font-size:17px"></div><div class="eq" data-k="integ"></div>' +
+    '<button class="btn" data-k="sweep" style="margin-top:8px">처음부터 끝까지 채워 보기</button></div>' +
+    '<div class="note">입체는 그림의 식으로 다시 만들었고, 원래 그림의 축 방향과 원점을 찾아 같은 시점으로 겹쳤어요. 겹침 비율은 다시 만든 모서리가 원본 윤곽선 위에 놓인 비율입니다.' + (WP ? ' 이 그림은 비율이 정확하지 않게 그려져 있어, 보이는 위치만 원본 윤곽을 따라가도록 살짝 옮겼어요. 식과 부피는 그대로예요.' : '') + '</div>';
+  const q = k => panel.querySelector('[data-k="' + k + '"]');
+  q('show').onchange = e => gSolid.style.display = e.target.checked ? '' : 'none';
+  let mode = 'fill', cu = .5, ext = null, timer = null; const prof = {};
+  const range = ax => { if (ax === 'z') return [zlo, zhi]; if (!ext) { let a = [Infinity, -Infinity], b = [Infinity, -Infinity]; for (let i = 0; i <= 60; i++) for (let j = 0; j <= 60; j++) { const [x, y] = M.xy(i / 60, j / 60); a = [Math.min(a[0], x), Math.max(a[1], x)]; b = [Math.min(b[0], y), Math.max(b[1], y)]; } ext = {x: a, y: b}; } return ext[ax]; };
+  // the area of the slice at t (x = t, y = t, or the level z = t), for the graph whose shaded part is the volume so far
+  const sliceArea = (ax, t) => {
+    if (ax === 'z') { if (M.kind === 'z') { let A = 0; for (let i = 0; i < NG; i++) for (let j = 0; j < NG; j++) { const u = (i + .5) / NG, v = (j + .5) / NG, [x, y] = M.xy(u, v); if (M.zf(x, y) <= t && t <= M.zt(x, y)) A += M.jac(u, v) / NG / NG; } return A; }
+      const R = Math.max(zhi, 1e-9) * 1.2; let A = 0; for (let i = 0; i < 80; i++) for (let j = 0; j < 72; j++) { const r = R * (i + .5) / 80, th = 2 * Math.PI * (j + .5) / 72; if (inside(r * Math.cos(th), r * Math.sin(th), t)) A += r * (R / 80) * (2 * Math.PI / 72); } return A; }
+    const other = ax === 'x' ? 'y' : 'x', [olo, ohi] = range(other), m = 600, h = (ohi - olo) / m; let A = 0;
+    for (let k = 0; k < m; k++) { const w = olo + (k + .5) * h, x = ax === 'x' ? t : w, y = ax === 'x' ? w : t; if (!M.inD(x, y)) continue; const d = M.zt(x, y) - M.zf(x, y); if (isFinite(d)) A += d * h; } return A; };   // midpoints: the end samples are not counted twice
+  const profile = ax => { if (!prof[ax]) { const [lo, hi] = range(ax), m = ax === 'z' ? 80 : 160, t = [], A = []; for (let i = 0; i <= m; i++) { const c = lo + (hi - lo) * i / m; t.push(c); A.push(sliceArea(ax, c)); } prof[ax] = {t, A}; } return prof[ax]; };
+  // the part of the solid below the level c (water filling it) or before the cut x = c / y = c, drawn blue
+  function drawPart(ax, c){
+    const faces = [];
+    if (M.kind === 'z') {
+      const keep = (x, y) => ax === 'z' ? M.zf(x, y) < c : (ax === 'x' ? x : y) <= c, cap = (x, y) => ax === 'z' ? Math.min(M.zt(x, y), c) : M.zt(x, y);
+      for (let i = 0; i < 28; i++) for (let j = 0; j < 28; j++) { const P = [[i, j], [i + 1, j], [i + 1, j + 1], [i, j + 1]].map(([a, b]) => M.xy(a / 28, b / 28)); if (!P.every(([x, y]) => keep(x, y))) continue;
+        const f = P.map(([x, y]) => [x, y, Math.max(cap(x, y), M.zf(x, y))]); if (f.every(v => v.every(isFinite))) faces.push(f); }
+      [t => [t, 0], t => [t, 1], t => [0, t], t => [1, t]].forEach(e => { for (let i = 0; i < 28; i++) { const a = M.xy(...e(i / 28)), b = M.xy(...e((i + 1) / 28)); if (!keep(...a) || !keep(...b)) continue;
+        const f = [[a[0], a[1], M.zf(...a)], [b[0], b[1], M.zf(...b)], [b[0], b[1], Math.max(cap(...b), M.zf(...b))], [a[0], a[1], Math.max(cap(...a), M.zf(...a))]]; if (f.every(v => v.every(isFinite))) faces.push(f); } });
+    } else {
+      solidFaces.forEach(f => { if (f.every(v => v[2] <= c)) faces.push(f); });
+      const R = Math.max(zhi, 1e-9) * 1.2, ring = [];                         // the water surface: the slice of the solid at z = c
+      for (let j = 0; j <= 72; j++) { const th = 2 * Math.PI * j / 72; let r = 0; for (let i = 1; i <= 160; i++) { const rr = R * i / 160; if (inside(rr * Math.cos(th), rr * Math.sin(th), c)) r = rr; } ring.push([r * Math.cos(th), r * Math.sin(th), c]); }
+      if (ring.some(v => Math.hypot(v[0], v[1]) > 0)) faces.push(ring);
+    }
+    drawFaces(gCut, faces, '#0071e3', .3); }
+  function update(){
+    gCut.innerHTML = ''; const ax = mode === 'fill' ? 'z' : mode, [lo, hi] = range(ax), c = lo + (hi - lo) * cu;
+    drawPart(ax, c);
+    const P = profile(ax); let Vc = 0, span = null;
+    if (ax === 'z') Vc = volBelow(c); else for (let i = 1; i < P.t.length; i++) if (P.t[i] <= c) Vc += (P.A[i] + P.A[i - 1]) / 2 * (P.t[i] - P.t[i - 1]);
+    if (ax !== 'z') {                                                           // the cut itself, darker
+      const other = ax === 'x' ? 'y' : 'x', [olo, ohi] = range(other), m = 240, h = (ohi - olo) / m, top = [], bot = [];
+      for (let k = 0; k <= m; k++) { const w = olo + k * h, x = ax === 'x' ? c : w, y = ax === 'x' ? w : c; if (!M.inD(x, y)) continue; const z0 = M.zf(x, y), z1 = M.zt(x, y); if (!isFinite(z0) || !isFinite(z1)) continue; top.push([x, y, z1]); bot.push([x, y, z0]); }
+      if (top.length > 1) poly(gCut, top.concat(bot.reverse()), '#0071e3', .5, '#0050a0', 2);
+      if (top.length) { const ws = top.map(q => ax === 'x' ? q[1] : q[0]); span = [Math.min(...ws), Math.max(...ws)]; } }
+    q('clab').textContent = ax === 'z' ? '채운 높이 z' : '자른 위치 ' + ax; q('cv').textContent = ax + ' = ' + fmt(c);
+    q('V').textContent = (ax === 'z' ? '채운 부피 ≈ ' : '지나온 부분의 부피 ≈ ') + fmt(Vc) + ' / ' + fmt(M.V) + ' (' + Math.round(100 * Vc / (M.V || 1)) + '%)';
+    const Ac = sliceArea(ax, c), other = ax === 'x' ? 'y' : 'x', vv = ' ≈ ' + fmt(Vc), tx = t => '<span class="tx">' + t + '</span>';
+    let h;
+    if (ax === 'z') h = 'V(' + fmt(c) + ') =&nbsp;' + ig([{lo: fmt(lo), hi: ''}], 'A(z) dz', c) + vv +
+      tx('A(z)는 높이 z에서 수평으로 자른 면의 넓이예요. 지금 A(' + fmt(c) + ') ≈ ' + fmt(Ac) + '. 아래부터 이 넓이를 쌓은 것이 채운 부피예요.');
+    else if (I.cut[ax]) h = 'V(' + fmt(c) + ') =&nbsp;' + ig(I.cut[ax], I.cut_body[ax], c) + vv +
+      tx('슬라이드의 적분에서 바깥 적분의 위 끝만 ' + ax + ' = ' + fmt(c) + '로 바꾼 식이에요. 안쪽 적분은 ' + ax + ' = ' + fmt(c) + '에서 자른 단면의 넓이 ≈ ' + fmt(Ac) + '입니다.');
+    else h = 'V(' + fmt(c) + ') =&nbsp;' + ig([{lo: fmt(lo), hi: ''}], 'A(' + ax + ') d' + ax, c) + vv +
+      (span ? '<span class="tx"></span>A(' + fmt(c) + ') =&nbsp;' + ig([{lo: fmt(span[0]), hi: fmt(span[1])}], (I.f || '') + ' d' + other) + ' ≈ ' + fmt(Ac) : '') +
+      tx(ax + ' = ' + fmt(c) + '에서 자른 단면의 넓이를 ' + other + '에 대해 적분한 것이 A(' + fmt(c) + ')입니다.');
+    q('integ').innerHTML = h; }
+  q('mode').querySelectorAll('button').forEach(b => b.onclick = () => { mode = b.dataset.v; q('mode').querySelectorAll('button').forEach(o => o.classList.toggle('on', o === b)); update(); });
+  q('c').oninput = e => { cu = +e.target.value; update(); };
+  q('sweep').onclick = () => { if (timer) { cancelAnimationFrame(timer); timer = null; q('sweep').classList.remove('on'); return; } const t0 = performance.now(); q('sweep').classList.add('on');
+    const st = t => { cu = Math.min(1, (t - t0) / 4000); q('c').value = cu; update(); if (cu < 1) timer = requestAnimationFrame(st); else { timer = null; q('sweep').classList.remove('on'); } }; timer = requestAnimationFrame(st); };
+  update();
+});
+</script></body></html>

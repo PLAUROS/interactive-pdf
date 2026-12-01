@@ -1,0 +1,34 @@
+/* The graph page (share_template.html) as the service shows it (2026-11-29): the same window, paper and panel as the other result
+   pages, light and dark. Added after the page's own styles by server.build_view and refresh_views.py; the demo deck keeps its look. */
+:root{--card:var(--raised);--line:var(--sep);--faint:var(--label-3)}
+body{background:var(--canvas)}
+.bar{background:var(--material);border-bottom:0;box-shadow:inset 0 -.5px 0 var(--sep-strong);height:44px}
+body{padding-top:44px}html{scroll-padding-top:60px}
+.brand{font-size:var(--t-body);font-weight:var(--w-semi)}.brand span{display:none}
+html.framed .brand{visibility:hidden}
+.seg,.zoom{background:var(--fill)}
+.seg button{font-size:var(--t-cap);font-weight:var(--w-med);border-radius:6px}
+.seg button.sel{background:var(--raised);box-shadow:0 0 0 .5px var(--sep-strong),0 1px 2px rgba(0,0,0,.1)}
+.zoom button{font-size:var(--t-cap);font-weight:var(--w-med);border-radius:6px}.zoom button:hover{background:var(--fill-3)}
+.ghost{border-radius:var(--r-ctl);color:var(--accent-text);font-size:var(--t-body)}.ghost:hover{background:var(--fill-3)}.ghost.sel{background:var(--accent);color:#fff}
+.bar input{background:var(--fill-3)!important;color:var(--label)!important;border:0!important;border-radius:6px!important;font-variant-numeric:tabular-nums}
+.slide{margin-top:20px}
+.cap{margin:0 0 10px}.cap .no{display:none}
+.cap h2{font-size:var(--t-call);font-weight:var(--w-semi);letter-spacing:var(--tr-call)}
+.cap .src{font-size:var(--t-cap);color:var(--label-3)}
+.sheet{border-radius:0;background:var(--paper);box-shadow:var(--paper-shadow)}
+.page>img{filter:var(--paper-filter)}
+.ov{--ink:#1d1d1f}
+.sheetp{background:var(--material)}
+@media(min-width:1000px){.sheetp,.sheetp.open{top:44px;background:var(--window)!important;box-shadow:inset .5px 0 0 var(--sep)!important}}
+.side0 h3{font-size:var(--t-head);font-weight:var(--w-semi);letter-spacing:var(--tr-head)}
+.side0 p{color:var(--label-2);font-size:var(--t-body);line-height:1.5}
+.side0 button.fi{background:var(--raised)!important;box-shadow:0 0 0 .5px var(--sep)!important;border-radius:var(--r-card)!important}
+.tagc{background:var(--raised)}
+.chip{background:var(--accent-wash);color:var(--accent-text);font-size:var(--t-cap)}
+.eyebrow{color:var(--label-2);font-weight:var(--w-semi)}
+.ititle{font-size:var(--t-head);font-weight:var(--w-semi);letter-spacing:var(--tr-head)}
+.desc{font-size:var(--t-body);line-height:1.6}.hint{font-size:var(--t-cap);color:var(--label-2)}
+.val{font-size:var(--t-head);font-weight:var(--w-semi)}
+.approx{color:var(--v-hi)}
+footer{color:var(--label-3);font-size:var(--t-cap)}
