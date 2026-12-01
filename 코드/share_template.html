@@ -159,7 +159,12 @@ function sym(s){ let t = String(s || '').replace(/&/g, '&amp;').replace(/</g, '&
   t = t.replace(/([A-Za-zΑ-ω]+)_\{?([A-Za-z0-9]+)\}?|\b([A-Za-z])(\d)\b|[Α-ω]+/g, (m, b, sub, l, d) =>
     b ? '<span class="m">' + b + '<sub>' + subParts(sub) + '</sub></span>' : l ? '<span class="m">' + l + '<sub><span class="r">' + d + '</span></sub></span>' : '<span class="m">' + m + '</span>');
   t = t.replace(/<\/span>-(?=<span class="m">)/g, '</span>–').replace(/(^|[\s(=≈])-(?=<span class="m">|\d)/g, '$1−');
+  // (2026-12-01) powers and roots: x^2, e^(-x), e^{-t/RC}, cosh^-1, sqrt(x)
+  t = t.replace(/\^(\{[^}]+\}|\([^)]+\)|[-−+]?(?:\d+(?:\.\d+)?|[A-Za-zα-ω]))/g, (m, x) => '<sup>' + x.replace(/^[{(]|[})]$/g, '').replace(/-/g, '−') + '</sup>')
+    .replace(/(^|[^A-Za-z])sqrt\(([^()]+)\)/g, '$1<span class="mt-rad">√<span>$2</span></span>');
   return t.replace(/(\d(?:[\d.,]*\d)?)\s?(mV|V|mA|μA|A|kΩ|Ω|kHz|Hz|°C)(?![A-Za-z_<])/g, '<span class="nw">$1 $2</span>'); }
+// a name that is math throughout (a curve's "y = g(x)", an axis' "v_CE"): the shared math text (mathtext.js)
+const msym = s => MT.sym(s);
 // the same, with the given terms (names of regions and the like) in bold wherever they occur outside a symbol
 function rich(s, terms){ let t = sym(s); for (const k of terms || []) if (k) { const e = k.replace(/&/g, '&amp;').replace(/</g, '&lt;'); t = t.split(/(<[^>]+>)/).map(p => p[0] === '<' ? p : p.split(e).join('<b>' + e + '</b>')).join(''); } return t; }
 const esc = s => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;');
@@ -182,6 +187,18 @@ function compile(expr, names){ if (typeof expr !== 'string') return null;
   function sum(){ let e = product(); for (;;) { if (eat('+')) { const l = e, r = product(); e = v => l(v) + r(v); } else if (eat('-')) { const l = e, r = product(); e = v => l(v) - r(v); } else return e; } }
   try { const e = sum(); if (i !== toks.length) return null; return (...v) => { const r = e(v); return Number.isFinite(r) ? r : 0; }; } catch (err) { return null; } }
 
+// (2026-12-01) A curve traced from the page comes as one point per pixel column, its height in half pixels: a staircase (one in ten
+// corners turned by 60 degrees or more), so the highlight, the point on it and its tangent were rough. Each point is replaced by
+// the value at its place of the parabola fitted through it and its six neighbours on either side (a local least-squares fit: the
+// steps go, a bend or a peak keeps its height; a true corner is rounded over a few pixels). The ends stay where they are; a closed
+// curve is fitted around its join.
+function smoothPath(p, half){ const n = p.length; half = half || 6; if (n < 7) return p;
+  const closed = n > 20 && Math.hypot(p[0][0] - p[n - 1][0], p[0][1] - p[n - 1][1]) < 2.5, out = [];
+  for (let i = 0; i < n; i++) { const h = closed ? half : Math.min(half, i, n - 1 - i); if (h < 2) { out.push([p[i][0], p[i][1]]); continue; }
+    const den = (2 * h + 3) * (2 * h + 1) * (2 * h - 1); let x = 0, y = 0;
+    for (let k = -h; k <= h; k++) { const w = 3 * (3 * h * h + 3 * h - 1 - 5 * k * k) / den, q = p[closed ? ((i + k) % n + n) % n : i + k]; x += w * q[0]; y += w * q[1]; }
+    out.push([+x.toFixed(2), +y.toFixed(2)]); }
+  return out; }
 class Poly {
   constructor(p){ this.p = p; const L = [0]; for (let i = 1; i < p.length; i++) L.push(L[i - 1] + Math.hypot(p[i][0] - p[i - 1][0], p[i][1] - p[i - 1][1])); this.L = L; this.len = L[L.length - 1];
     const X = [p[0][0]]; let back = 0; for (let i = 1; i < p.length; i++) { back = Math.max(back, X[i - 1] - p[i][0]); X.push(Math.max(X[i - 1], p[i][0])); } this.X = X; this.x0 = X[0]; this.x1 = X[X.length - 1];
@@ -257,7 +274,7 @@ function makeFig(sl, si, fig, fi, pageEl){
   // ---------------- graph
   let gst = null;
   if (G) {
-    const curves = G.curves.map(c => Object.assign({poly: new Poly(c.path)}, c)), many = curves.length > 1 && !G.nofamily, ax = G.ax; focusY.push(ax.top, ax.y0);
+    const curves = G.curves.map(c => Object.assign({poly: new Poly(smoothPath(c.path))}, c)), many = curves.length > 1 && !G.nofamily, ax = G.ax; focusY.push(ax.top, ax.y0);
     const fades = curves.map(c => S('path', {class: 'fade', d: c.poly.d(), 'stroke-width': c.width + 3 * u}, live));
     const band = S('rect', {class: 'band', y: ax.top, height: ax.y0 - ax.top, rx: 5 * u, opacity: 0}, live);
     const hi = S('path', {class: 'hi'}, live), swing = S('path', {class: 'swing', opacity: 0}, live);
@@ -265,7 +282,7 @@ function makeFig(sl, si, fig, fi, pageEl){
     const gx = S('line', {class: 'guide', 'stroke-width': .9 * u, 'stroke-dasharray': 3 * u + ' ' + 3 * u}, live), gy = S('line', {class: 'guide', 'stroke-width': .9 * u, 'stroke-dasharray': 3 * u + ' ' + 3 * u}, live);
     const halo = S('circle', {class: 'halo'}, live), dot = S('circle', {class: 'dot', r: 4.6 * u, 'stroke-width': 1.8 * u}, live);
     const pg = S('g', {}, live), pbg = S('rect', {class: 'pillbg', height: 15 * u, rx: 7.5 * u}, pg), ptx = S('text', {class: 'pilltx', 'font-size': 8.6 * u}, pg);
-    const sigOK = G.signal && curves[0].poly.mono, cal = G.cal, xs = sym(G.x.symbol || 'x'), ys = sym(G.y.symbol || 'y');
+    const sigOK = G.signal && curves[0].poly.mono, cal = G.cal, xs = msym(G.x.symbol || 'x'), ys = msym(G.y.symbol || 'y');
     const named = G.points.filter(p => p.name), snaps = [];                              // places the point is drawn to: marked points and crossings with guide lines
     const start = c => { const P = c.poly; for (const p of named) { const n = P.near(p.x, p.y); if (n.d < 8 && n.s > .05 * P.len && n.s < .95 * P.len && !G.vlines.some(v => Math.abs(v.x - p.x) < 7)) return n.s; }
       if (many) for (const hl of G.hlines) { const s = P.sAtY(hl.y); if (s != null) return s; }                       // a family starts where the chosen curve meets the guide line
@@ -284,7 +301,7 @@ function makeFig(sl, si, fig, fi, pageEl){
       gst.sel = i; gst.sT = s2; gst.dirty = true; drawOn(520); segB.forEach((b, k) => b.classList.toggle('sel', k === i)); posS.set(1000 * s2 / nw.len); };
     // controls
     let segB = [];
-    if (many) { const seg = H('div', 'seg', ctrl); segB = curves.map((c, i) => { const b = H('button', i === gst.sel ? 'sel' : '', seg, sym(c.name || ('곡선 ' + (i + 1)))); b.onclick = () => select(i); return b; }); }
+    if (many) { const seg = H('div', 'seg', ctrl); segB = curves.map((c, i) => { const b = H('button', i === gst.sel ? 'sel' : '', seg, msym(c.name || ('곡선 ' + (i + 1)))); b.onclick = () => select(i); return b; }); }
     const posS = slider(ctrl, '점의 위치', 0, 1000, 1000 * gst.sT / curves[gst.sel].poly.len); posS.inp.addEventListener('input', () => { gst.sT = curves[gst.sel].poly.len * posS.inp.value / 1000; gst.dirty = true; });
     if (G.timeplay) { const tb = H('button', 'play', ctrl, '<i></i><span>시간 재생</span>'); tb.onclick = () => { gst.tplay = !gst.tplay; tb.classList.toggle('on', gst.tplay); tb.querySelector('span').textContent = gst.tplay ? '멈춤' : '시간 재생'; if (gst.tplay && gst.sT > .98 * curves[gst.sel].poly.len) gst.sT = 0; }; }
     let ampS = null, playB = null, wIn = null, wOut = null, dist = null;
@@ -321,7 +338,7 @@ function makeFig(sl, si, fig, fi, pageEl){
       const rb = (() => { let i = -1; G.regions.forEach((g, k) => { if (xb >= g.x0 && xb < g.x1) i = k; }); return i < 0 && G.regions.length ? (xb < G.regions[0].x0 ? 0 : G.regions.length - 1) : i; })();
       const sn = snaps.find(s => Math.abs(s.s - gst.sT) < .5);
       // text: region first, else the chosen curve, else the figure summary
-      setText(chip, r >= 0 ? sym(G.regions[r].name_ko) : many ? sym(c.name || ('곡선 ' + (gst.sel + 1))) : sn && sn.name ? sym(sn.name) : ys + '–' + xs + ' 곡선');
+      setText(chip, r >= 0 ? sym(G.regions[r].name_ko) : many ? msym(c.name || ('곡선 ' + (gst.sel + 1))) : sn && sn.name ? sym(sn.name) : ys + '–' + xs + ' 곡선');
       val.innerHTML = fmtX(lx);
       setText(desc, r >= 0 ? rich(G.regions[r].ko, TERMS) + (many && c.ko ? ' ' + rich(c.ko, TERMS) : '') : (many ? rich(c.ko, TERMS) : '') || rich(fig.summary, TERMS));
       // waves and the distortion readout
@@ -355,7 +372,7 @@ function makeFig(sl, si, fig, fi, pageEl){
     sst = {i: first, x: smp[first].x, y: smp[first].y, play: false, acc: 0};
     const NM = SP.symbol || 'x[n]', IX = SP.index || 'n';
     const plain = s => IX + ' = ' + (s.n == null ? '?' : s.n) + (s.v != null ? ',  ' + NM + ' = ' + (Math.round(s.v * 100) / 100) : '');
-    const html = s => sym(IX) + ' = ' + (s.n == null ? '?' : s.n) + (SP.approx_n ? ' <span class="approx">대략</span>' : '') + (s.v != null ? ' · ' + sym(NM) + ' = ' + (Math.round(s.v * 100) / 100) + (SP.approx_v ? ' <span class="approx">대략</span>' : '') : '');
+    const html = s => msym(IX) + ' = ' + (s.n == null ? '?' : s.n) + (SP.approx_n ? ' <span class="approx">대략</span>' : '') + (s.v != null ? ' · ' + msym(NM) + ' = ' + (Math.round(s.v * 100) / 100) + (SP.approx_v ? ' <span class="approx">대략</span>' : '') : '');
     const rings = () => { gR.innerHTML = ''; smp.forEach(s => S('circle', {cx: s.x, cy: s.y, r: 3.4 * u, fill: 'none', stroke: '#0071e3', 'stroke-width': 1.1 * u, opacity: .45}, gR)); };
     rings(); relayout.push(() => { rings(); bar.setAttribute('stroke-width', 3 * u); dot.setAttribute('r', 4.6 * u); dot.setAttribute('stroke-width', 1.8 * u); pbg.setAttribute('height', 15 * u); pbg.setAttribute('rx', 7.5 * u); ptx.setAttribute('font-size', 8.6 * u); });
     const posS = slider(ctrl, '표본', 0, smp.length - 1, first, 1); posS.inp.addEventListener('input', () => { sst.i = +posS.inp.value; });
@@ -369,7 +386,7 @@ function makeFig(sl, si, fig, fi, pageEl){
       bar.setAttribute('x1', sst.x); bar.setAttribute('x2', sst.x); bar.setAttribute('y1', b.y); bar.setAttribute('y2', sst.y);
       dot.setAttribute('cx', sst.x); dot.setAttribute('cy', sst.y); halo.setAttribute('cx', sst.x); halo.setAttribute('cy', sst.y); halo.setAttribute('r', (10.5 + 1.4 * Math.sin(time * 2.4)) * u);
       const t = plain(s), w = (t.length * 5 + 12) * u, py = Math.min(sst.y, b.y) - 16 * u; ptx.textContent = t; ptx.setAttribute('x', sst.x); ptx.setAttribute('y', py + 4 * u); pbg.setAttribute('x', sst.x - w / 2); pbg.setAttribute('y', py - 3.5 * u); pbg.setAttribute('width', w);
-      setText(chip, sym(NM)); val.innerHTML = html(s); setText(desc, rich(fig.summary, TERMS)); setText(hint, '그림의 표본을 누르거나, 이전·다음·재생으로 한 칸씩 옮겨 보세요.');
+      setText(chip, msym(NM)); val.innerHTML = html(s); setText(desc, rich(fig.summary, TERMS)); setText(hint, '그림의 표본을 누르거나, 이전·다음·재생으로 한 칸씩 옮겨 보세요.');
       publish(si, key, true, 'n' + s.n, IX + ' = ' + s.n); });
     dbgBuild.push(() => { S('line', {x1: b.x0, x2: b.x1, y1: b.y, y2: b.y, stroke: '#34c759', 'stroke-width': 1.3 * u}, dbg); smp.forEach(s => tagEl(s.x, s.y - 10 * u, s.n == null ? '?' : String(s.n), s.zero ? '#8e8e93' : '#0071e3')); });
   }
@@ -389,13 +406,13 @@ function makeFig(sl, si, fig, fi, pageEl){
     const scan = fn => { let mx = 0; const rec = (i, a) => { if (i === grid.length) { mx = Math.max(mx, Math.abs(fn(...a))); return; } for (let j = 0; j <= 10; j++) rec(i + 1, a.concat(grid[i][0] + (grid[i][1] - grid[i][0]) * j / 10)); }; rec(0, []); return mx || 1; };
     flows.forEach(f => f.mx = scan(f.fn));
     const outs = C.outputs.map(o => Object.assign({fn: compile(o.formula, names)}, o)).filter(o => o.fn); outs.forEach(o => o.mx = scan(o.fn));
-    const box = H('div', null, viz), meters = flows.map(f => { const m = H('div', 'meter', box, '<i style="background:' + f.col + '"></i><span class="nm">' + sym(f.name) + '</span><div class="bar2"><span style="background:' + f.col + '"></span></div><span class="pc"></span>'); m.title = f.ko; return {bar: m.querySelector('.bar2 span'), pc: m.querySelector('.pc')}; });
+    const box = H('div', null, viz), meters = flows.map(f => { const m = H('div', 'meter', box, '<i style="background:' + f.col + '"></i><span class="nm">' + msym(f.name) + '</span><div class="bar2"><span style="background:' + f.col + '"></span></div><span class="pc"></span>'); m.title = f.ko; return {bar: m.querySelector('.bar2 span'), pc: m.querySelector('.pc')}; });
     let cs = {play: false, env: 0, ph: 0}, sliders = [], outEls = [], wA = null, wB = null;
     if (!linked) {
-      outEls = outs.map(o => { const e = H('div', 'out', ctrl, '<span class="osym">' + sym(o.symbol) + ' =</span><span class="big"></span>'); e.title = o.ko; return e.querySelector('.big'); });
-      sliders = C.controls.map((k, i) => { const s = slider(ctrl, sym(k.symbol), k.min, k.max, k.default, (k.max - k.min) / 200); s.inp.addEventListener('input', () => { tgt[i] = +s.inp.value; }); return s; });
-      if (C.controls.length) { const pb = H('button', 'play', ctrl, '<i></i><span>' + sym(C.controls[0].symbol) + '에 신호 넣기</span>'); pb.onclick = () => { cs.play = !cs.play; pb.classList.toggle('on', cs.play); pb.querySelector('span').innerHTML = cs.play ? '멈춤' : sym(C.controls[0].symbol) + '에 신호 넣기'; }; }
-      if (outs.length && C.controls.length) { const wv = H('div', 'waves', viz); viz.insertBefore(wv, box); wA = waveBox(wv, '입력 ' + sym(C.controls[0].symbol), '#ff9500'); wB = waveBox(wv, '출력 ' + sym(outs[0].symbol), '#0071e3'); }
+      outEls = outs.map(o => { const e = H('div', 'out', ctrl, '<span class="osym">' + msym(o.symbol) + ' =</span><span class="big"></span>'); e.title = o.ko; return e.querySelector('.big'); });
+      sliders = C.controls.map((k, i) => { const s = slider(ctrl, msym(k.symbol), k.min, k.max, k.default, (k.max - k.min) / 200); s.inp.addEventListener('input', () => { tgt[i] = +s.inp.value; }); return s; });
+      if (C.controls.length) { const pb = H('button', 'play', ctrl, '<i></i><span>' + msym(C.controls[0].symbol) + '에 신호 넣기</span>'); pb.onclick = () => { cs.play = !cs.play; pb.classList.toggle('on', cs.play); pb.querySelector('span').innerHTML = cs.play ? '멈춤' : sym(C.controls[0].symbol) + '에 신호 넣기'; }; }
+      if (outs.length && C.controls.length) { const wv = H('div', 'waves', viz); viz.insertBefore(wv, box); wA = waveBox(wv, '입력 ' + msym(C.controls[0].symbol), '#ff9500'); wB = waveBox(wv, '출력 ' + sym(outs[0].symbol), '#0071e3'); }
       setText(chip, '회로'); setText(desc, sym(fig.summary)); setText(hint, sym(C.output_ko));
     } else H('div', 'note', viz, sym(C.output_ko));
     frames.push(dt => { let args;

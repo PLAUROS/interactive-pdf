@@ -16,7 +16,8 @@ def inline(tpl, dark=True):
     css = io.open(os.path.join(HERE, 'ui_tokens.css'), encoding='utf-8').read()
     if not dark:
         css = re.sub(r'@media \(prefers-color-scheme:dark\)\{:root\{.*?\}\}', '', css, flags=re.S).replace('color-scheme:light dark', 'color-scheme:light')
-    return tpl.replace('<style>', '<style>' + css + '</style>' + DEV + '<style>', 1)
+    mt = io.open(os.path.join(HERE, 'mathtext.js'), encoding='utf-8').read()     # math set the same way on every page (2026-12-01)
+    return tpl.replace('<style>', '<style>' + css + '</style>' + DEV + '<script>' + mt + '</script><style>', 1)
 
 
 def data(obj):

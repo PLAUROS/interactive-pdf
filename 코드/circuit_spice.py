@@ -106,14 +106,15 @@ def parse(netlist):
 NUMRE = r'([-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?)'
 
 
-def run_many(netlist, analysis='op', exprs=(), scenarios=((),), temp=None, timeout=60, series=0):
+def run_many(netlist, analysis='op', exprs=(), scenarios=((),), temp=None, timeout=60, series=0, analyses=None):
     """ngspice in batch mode, once for several scenarios. analysis: 'op', or an AC line such as 'ac lin 1 1k 1k' (the values at that
     frequency). A scenario is a list of (element, value) changes made with 'alter' before the analysis and undone after it.
     Returns {'ok', 'runs': [{expr: float or complex}] one per scenario, 'error', 'log', 'deck'}. An expression that ngspice
     cannot evaluate is missing from its run.
     series (2026-12-01): for a transient ('tran TSTEP TSTOP ...'), the number of equal time steps to give every expression at,
     from 0 to TSTOP; each run then holds {expr: [value at each time]} and the result has 'times'. ngspice computes with the netlist's
-    own step as the largest step and resamples (linearize)."""
+    own step as the largest step and resamples (linearize).
+    analyses (2026-12-01): an analysis line per scenario in place of the one analysis (a frequency control: one AC line per step)."""
     body = [l for l in lines_of(netlist) if not l.lower().startswith(('.end', '.control', '.endc', '.op', '.ac', '.tran', '.dc', '.print', '.probe', '.plot'))
             or l.lower().startswith('.ends')]
     exprs = list(dict.fromkeys(e for e in exprs if e)); base = {e['name'].lower(): e['value'] for e in parse(netlist)}
@@ -127,7 +128,7 @@ def run_many(netlist, analysis='op', exprs=(), scenarios=((),), temp=None, timeo
     for s, changes in enumerate(scenarios):
         for el, v in changes:
             ctl.append('alter %s = %.9g' % (el, v))
-        ctl.append(analysis)
+        ctl.append(analyses[s] if analyses else analysis)
         for k, e in enumerate(exprs):                                           # each print closed by its own marker (2026-11-30): the
             ctl += ['echo XQX%d_%d' % (s, k), 'print %s' % printable(e), 'echo XQXSTOP']   # next analysis's "TNOM = 27" was read as a transient value
         for el, v in changes:
@@ -691,7 +692,7 @@ def pinned_strokes(R0, drop, circuits):
     return sorted(out)
 
 
-def run_figure(key, pdf, page_no, rect, out, name, tell=lambda step, **info: None, strokes=None):
+def run_figure(key, pdf, page_no, rect, out, name, tell=lambda step, **info: None, strokes=None, plan=None):
     """the circuit route for one figure, as the demo service runs it; tell(step, ...) reports 'read', 'solve' and 'check'. Opens when
     the fresh check call says the reading is right, at least one circuit is computed, and no printed value that does not rest on
     a stand-in value disagrees. Logic circuits still go the gate route of circuit_route. Returns {'opened', 'reason', 'html', 'usd',
@@ -780,5 +781,22 @@ def run_figure(key, pdf, page_no, rect, out, name, tell=lambda step, **info: Non
     n_ok = sum(1 for x in cmp if x['match'])
     checked = '다시 그린 회로를 원본과 맞춰 확인했어요.' + (' 책에 적힌 값 %d개와도 일치해요.' % n_ok if n_ok else '')
     gc = [g[0] for g in good]
+    # (2026-12-01) plan='ask': once the figure is going to open, the model says what to move and watch in each circuit
+    # (circuit_plan); the page then shows those controls, curves and regions instead of a slider on every element. A plan that
+    # is missing, unread or empty after the measurements leaves the page as it was; nothing here can lock the figure.
+    if plan == 'ask':
+        import circuit_plan as CP
+        try:
+            pc = CP.plan_call(key, shown, drawn, gc); usd += pc['usd']
+            rec['plan'] = {'answer': pc['answer'], 'usd': pc['usd'], 'seconds': pc['seconds'], 'attached': CP.attach(gc, pc['answer'])}
+            if pc['answer'] is None:
+                rec['plan']['unread'] = {k: pc.get(k) for k in ('raw', 'stop_reason', 'output_tokens', 'parse_error')}
+        except Exception as ex:
+            rec['plan'] = {'error': repr(ex)[:200], 'usd': 0.0, 'seconds': 0.0, 'attached': 0}
     item = view_item(R, gc, [g[1] for g in good], None, rect, page, CRT.src_name(pdf), A.get('title_ko') or '회로', checked)
+    if rec.get('plan') is not None:                                              # what the measurements kept of each plan
+        rec['plan']['kept'] = [{'title': c['title'], 'controls': [k.get('label') or k['name'] for k in c['knobs'] if k.get('plan')],
+                                'curves': len((c.get('plan') or {}).get('plots') or []), 'regions': (c.get('plan') or {}).get('regions') or [],
+                                'left_out': (c.get('plan') or {}).get('report') or []} for c in item['circuits']]
+        tell('plan', usd=rec['plan']['usd'], seconds=rec['plan']['seconds'], kept=rec['plan']['kept'], error=rec['plan'].get('error'))
     return res(True, checked, CRT.page_html([item]))

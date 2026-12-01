@@ -13,7 +13,7 @@
 .badge{margin-left:6px;vertical-align:1px}.badge.ok{color:var(--ok);background:var(--ok-wash)}.badge.un{color:var(--label-2);background:var(--fill-3)}
 .dot{cursor:pointer}
 .tip{position:absolute;z-index:4;pointer-events:none;transform:translate(-50%,calc(-100% - 10px));padding:5px 10px;border-radius:8px;white-space:nowrap;
-  background:var(--material);-webkit-backdrop-filter:saturate(180%) blur(20px);backdrop-filter:saturate(180%) blur(20px);box-shadow:var(--float-shadow);
+  background:var(--glass-lg);-webkit-backdrop-filter:var(--glass-fx);backdrop-filter:var(--glass-fx);box-shadow:var(--float-shadow);
   font-size:var(--t-body);font-weight:var(--w-med);color:var(--label);opacity:0;transition:opacity var(--t1) var(--ease)}
 .tip.on{opacity:1}
 .play{display:flex;gap:6px;align-items:center;margin:4px 0 2px}.play .btn.primary{flex:1}
@@ -31,7 +31,7 @@ const esc = s => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g,
 
 const UPRIGHT = new Set(['sat', 'max', 'min', 'on', 'off', 'th', 'eq', 'in', 'out', 'forced', 'avg', 'rms', 'pp', 'ref']);   // word-like subscripts stay upright, as on the graph page
 const subHTML = x => esc(x).replace(/[A-Za-z]+|\d+/g, w => /\d/.test(w) || UPRIGHT.has(w) ? '<span class="up">' + w + '</span>' : w);
-function richHTML(s){ return esc(s).replace(/(^|[^A-Za-z0-9_])([A-Za-zα-ωΑ-Ω])_(\{[^}]+\}|[A-Za-z0-9α-ω]+)/g, (m, pre, b, sub) => pre + '<span class="sym"><i>' + b + '</i><sub>' + subHTML(sub.replace(/[{}]/g, '')) + '</sub></span>').replace(/\^(\{[^}]+\}|[A-Za-z0-9α-ω+\-−]+)/g, (m, x) => '<sup>' + x.replace(/[{}]/g, '') + '</sup>').replace(/(^|[\s(=])-(?=\d|\.\d)/g, '$1−'); }
+function richHTML(s){ return MT.html(s); }                                         // (2026-12-01) one implementation for every page: mathtext.js
 D.figs.forEach(F => {
   const sec = H('section', null, document.getElementById('main'));
   H('div', 'cap', sec, '<span>' + esc(F.src.replace(/\.pdf$/i, '')) + ', ' + F.page + '쪽' + (F.scanned ? ' · 스캔본(본문 대조 불가)' : '') + '</span>');

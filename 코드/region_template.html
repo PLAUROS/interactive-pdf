@@ -38,9 +38,9 @@ D.figs.forEach(F => {
   // ---------------------------------------------------------------- panel
   let html = '';
   if (R) {
-    html += '<h3>영역 ' + esc(R.between.map(b => b === 'x_axis' ? 'x축' : (F.curves.find(c => c.id === b) || {}).label || b).join(' 와 ')) + ' 사이</h3>' +
+    html += '<h3>영역 ' + R.between.map(b => b === 'x_axis' ? '<span class="sym"><i>x</i></span>축' : MT.sym((F.curves.find(c => c.id === b) || {}).label || b)).join(' 와 ') + ' 사이</h3>' +
       '<div class="mut">넓이 (a ~ b)</div><div class="big" data-k="area"></div><div class="mut" data-k="sum"></div>' +
-      (R.label ? '<div class="mut">그림에 인쇄된 값: ' + esc(R.label) + '</div>' : '') +
+      (R.label ? '<div class="mut">그림에 인쇄된 값: ' + MT.sym(R.label) + '</div>' : '') +
       '<div class="ctl"><label><span>a (왼쪽 경계)</span><b data-k="av"></b></label><input type="range" data-k="a"></div>' +
       '<div class="ctl"><label><span>b (오른쪽 경계)</span><b data-k="bv"></b></label><input type="range" data-k="b"></div>' +
       '<div class="ctl"><label><span>띠로 쪼개기</span></label><div class="seg" data-k="mode"><button data-v="none" class="on">없음</button><button data-v="dx">세로 띠 (dx)</button><button data-v="dy">가로 띠 (dy)</button></div></div>' +
@@ -51,7 +51,7 @@ D.figs.forEach(F => {
   } else html += '<h3>곡선</h3><div class="mut">그림 위에 마우스를 올리면 그 x에서의 곡선 값을 보여 줘요.</div>';
   html += '<label class="chk"><input type="checkbox" data-k="redraw" checked>식으로 다시 그린 곡선 보기 (파란 선)</label>';
   const pv = Object.entries(F.params || {});
-  html += '<div class="note">' + F.curves.map(c => esc(c.label || c.id)).filter(Boolean).join(', ') + '. 곡선은 그림에 인쇄된 식(또는 쪽 글이 말한 함수)으로 다시 그렸고, 눈금 간격은 원본 선에 맞춰 찾았어요.' +
+  html += '<div class="note">' + F.curves.map(c => MT.sym(c.label || c.id)).filter(Boolean).join(', ') + '. 곡선은 그림에 인쇄된 식(또는 쪽 글이 말한 함수)으로 다시 그렸고, 눈금 간격은 원본 선에 맞춰 찾았어요.' +
     (pv.length ? ' ' + pv.map(([k, v]) => k + ' ≈ ' + fmt(v)).join(', ') + '는 그림에서 잰 값이에요.' : '') +
     ((F.unit_x || []).length + (F.unit_y || []).length ? ' ' + [...F.unit_x, ...F.unit_y].join(', ') + '는 그림만으로 크기를 정할 수 없어 1로 두고, 길이와 넓이를 그 문자의 배수로 보여 줘요.' : '') +
     ((F.unknown || []).length ? ' ' + F.unknown.join(', ') + '는 칠해진 범위가 끝나는 곳으로 잡았어요.' : '') +
@@ -66,7 +66,7 @@ D.figs.forEach(F => {
     const vals = F.curves.map((c, i) => fns[i] ? [c.label || c.id, fns[i](x)] : null).filter(v => v && isFinite(v[1]));
     vals.forEach(v => { const y = Y(v[1]); if (y > -5 && y < F.H + 5) S('circle', {cx: Xp, cy: y, r: 4 / px(), fill: '#0071e3'}, gHover); });
     tip.style.display = 'block'; tip.style.left = (ev.clientX - sheet.getBoundingClientRect().left) + 'px'; tip.style.top = (ev.clientY - sheet.getBoundingClientRect().top) + 'px';
-    tip.innerHTML = 'x = ' + fmt(x) + (vals.length ? '<br>' + vals.map(v => esc(v[0]) + ': ' + fmt(v[1])).join('<br>') : ''); });
+    tip.innerHTML = '<span class="sym"><i>x</i></span> = ' + fmt(x) + (vals.length ? '<br>' + vals.map(v => MT.sym(v[0]) + ': ' + fmt(v[1])).join('<br>') : ''); });
   ov.addEventListener('pointerleave', () => { gHover.innerHTML = ''; tip.style.display = 'none'; });
   if (!R) return;
   // ---------------------------------------------------------------- region model

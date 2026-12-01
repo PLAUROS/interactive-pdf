@@ -212,7 +212,11 @@ def on_line(u, v, p):
     return [*u, *v]
 
 
-def circuit_view(R, circ, measured, steps=(0.25, 0.4, 0.63, 1.0, 1.6, 2.5, 4.0)):
+GENERAL_STEPS = 41            # a general slider's states at most, the filled-in ones included
+CHECK = None                  # a measurement hook (분야확장시험/연속값): called with every control's final values, states and the function that computes states
+
+
+def circuit_view(R, circ, measured, steps=None):
     """everything the page needs for one circuit: wire pieces with their node, the current in each at the book's values and at each
     slider step, node voltages, the elements with their pins and pin currents, and the book's values as steps"""
     S.normalize(circ)
@@ -224,11 +228,23 @@ def circuit_view(R, circ, measured, steps=(0.25, 0.4, 0.63, 1.0, 1.6, 2.5, 4.0))
     # page showed the voltage of the expression's first node, or the first pin's current, so v_ab read as v_a and a phase as a current)
     Q = list(dict.fromkeys([x['expr'] for x in measured['compare']] + [a['expr'] for a in measured['asked']]))
     base_pins = {e['name'].lower(): e['nodes'] for e in S.parse(circ.get('netlist') or '')}
+    # (2026-12-01) the interaction plan the reading gave (circuit_plan): what to move and what to watch. Its expressions are tried
+    # once at the book's values; only those ngspice evaluates are kept, so a wrong one cannot fail the circuit's own run.
+    import circuit_plan as CP
+    P = CP.prepare(circ, ana)
+    if P and P['exprs']:
+        got = S.run_many(probe(circ.get('netlist') or '')[0], ana, P['exprs'], [()], temp)['runs'][0]
+        bad = [e for e in P['exprs'] if got.get(e) is None]
+        if bad:
+            P['report'] += ['expression not computed: %s' % e for e in bad]; keep = lambda xs: [x for x in xs if x['expr'] not in bad]
+            P['watch'] = keep(P['watch']); P['plots'] = [dict(p, y=keep(p['y'])) for p in P['plots'] if keep(p['y'])]
+            P['regions'] = [r for r in P['regions'] if not any(e in bad for e, _, _ in r['when'])]; P['exprs'] = [e for e in P['exprs'] if e not in bad]
+        Q = list(dict.fromkeys(Q + P['exprs']))
 
-    def solve(net, scen, how=None, series=0):
+    def solve(net, scen, how=None, series=0, hows=None):
         deck, probes = probe(net); nodes = sorted({n for e in S.parse(net) for n in e['nodes'] if n != '0'})
         ex = ['i(%s)' % p[3] for p in probes] + ['v(%s)' % n for n in nodes] + Q
-        r = S.run_many(deck, how or ana, ex, scen, temp, series=series)
+        r = S.run_many(deck, how or ana, ex, scen, temp, series=series, analyses=hows)
         seq = r['runs']
         if series and r.get('times'):                                           # a transient over time: one state per time step
             seq = [{e: ys[k] for e, ys in r['runs'][0].items() if isinstance(ys, list) and k < len(ys)} for k in range(len(r['times']))]
@@ -265,8 +281,8 @@ def circuit_view(R, circ, measured, steps=(0.25, 0.4, 0.63, 1.0, 1.6, 2.5, 4.0))
     tr_ = ana.lower().split() if ana.lower().startswith('tran') else None
     frames, times = None, None
     if tr_ and len(tr_) > 2 and S.num(tr_[2]):
-        frames = solve(circ.get('netlist') or '', [()], None, series=40)[0]
-        times = [k * S.num(tr_[2]) / 40 for k in range(len(frames))] if frames else None
+        frames = solve(circ.get('netlist') or '', [()], None, series=80)[0]    # 81 instants (41 until 2026-12-01); the page joins neighbours
+        times = [k * S.num(tr_[2]) / 80 for k in range(len(frames))] if frames else None
     els = S.parse(circ.get('explore_netlist') or circ.get('netlist') or '') if not frames else []
     knobs = [e for e in els if e['value'] and e['letter'] in 'RCLVI' and not (e['letter'] in 'VI' and ac and 'ac' in e['rest'].lower())
              and not (e['letter'] == 'V' and e['value'] == 0)]
@@ -280,14 +296,66 @@ def circuit_view(R, circ, measured, steps=(0.25, 0.4, 0.63, 1.0, 1.6, 2.5, 4.0))
             if big0 > 0 and m_ > 1e3 * big0:
                 r_['extreme'] = True
         return runs
+    units = [S.unit_of(e) for e in Q]
+
+    def sweep(values, states, log, cap):
+        """(2026-12-01) the states at values, and more of them where the states bend (circuit_plan.bends): the page joins neighbours
+        with straight lines so that a slider moves through continuous values, and they must be close enough for that"""
+        values = list(values); runs = states(values)
+        for _ in range(3):
+            new = CP.bends(values, runs, log, cap - len(values), ac, units)
+            if not new:
+                break
+            both = sorted(zip(values + new, runs + states(new)), key=lambda t: t[0])
+            values = [v for v, _ in both]; runs = [r for _, r in both]
+        if CHECK:
+            CHECK(values, runs, states, log, ac, units)
+        return values, runs
+    planview = None
+    if P and P['controls'] and not frames:                                       # the plan's controls, one at a time
+        net2 = circ.get('explore_netlist') or circ.get('netlist') or ''; runs_of, dcruns_of = {}, {}
+        for c in P['controls']:
+            book = c['values'][c['mid']] if c['mid'] is not None else None
+            if c['what'] == 'frequency':
+                st = lambda vs: solve(circ.get('netlist') or '', [() for _ in vs], hows=['ac lin 1 %.9g %.9g' % (f_, f_) for f_ in vs])[0]
+            else:
+                st = lambda vs, el=c['element']: flag(solve(net2, [((el, v),) for v in vs])[0])
+            c['values'], runs_of[c['id']] = sweep(c['values'], st, c['log'], CP.MAX_STEPS)
+            c['mid'] = c['values'].index(book) if book is not None else None
+            if biased and c['what'] != 'frequency':
+                dcruns_of[c['id']] = solve(net2, [((c['element'], v),) for v in c['values']], 'op')[0]
+        kn, planview = CP.finish(P, Q, ac, runs_of, dcruns_of, assumed)
+    elif P:
+        planview = {'point': P['point'], 'plots': [], 'watch': [], 'regions': [], 'report': P['report'] + (['a circuit over time has its time slider only'] if frames and P['controls'] else [])}
+    if kn:                                                                       # the plan gave working controls: the page uses those
+        knobs = []
+    elif planview is not None and P['controls']:
+        planview['report'].append('no control of the plan could be used: the sliders are the general ones')
     if knobs:
+        # (2026-12-01) the general sliders: each value from a quarter to four times the book's, 17 states evenly spaced on a
+        # logarithmic scale (seven fixed multiples until now, and the numbers jumped from one to the next), more where the states
+        # bend. All sliders are computed together: one ngspice run for the 17, then one per round of filling in.
         net2 = circ.get('explore_netlist') or circ.get('netlist') or ''
-        runs, ok2 = solve(net2, [((e['name'], e['value'] * f),) for e in knobs for f in steps]); runs = flag(runs)
-        dcruns = solve(net2, [((e['name'], e['value'] * f),) for e in knobs for f in steps], 'op')[0] if biased else None
+        fs = list(steps) if steps else [float('%.6g' % (0.25 * 16 ** (k / 16.0))) for k in range(17)]
+        many = lambda Fs: flag(solve(net2, [((e['name'], e['value'] * f_),) for e, F_ in zip(knobs, Fs) for f_ in F_])[0])
+        Fs = [list(fs) for _ in knobs]; got = many(Fs); Rs = [got[i * len(fs):(i + 1) * len(fs)] for i in range(len(knobs))]
+        for _ in range(3):
+            new = [CP.bends(Fs[i], Rs[i], True, GENERAL_STEPS - len(Fs[i]), ac, units) for i in range(len(knobs))]
+            if not any(new):
+                break
+            more = many(new); o = 0
+            for i, nf in enumerate(new):
+                both = sorted(zip(Fs[i] + nf, Rs[i] + more[o:o + len(nf)]), key=lambda t: t[0]); o += len(nf)
+                Fs[i] = [f_ for f_, _ in both]; Rs[i] = [r_ for _, r_ in both]
+        if CHECK:
+            for i in range(len(knobs)):
+                CHECK(Fs[i], Rs[i], lambda vs, i=i: many([vs if j == i else [] for j in range(len(knobs))]), True, ac, units)
+        dcruns = solve(net2, [((e['name'], e['value'] * f_),) for e, F_ in zip(knobs, Fs) for f_ in F_], 'op')[0] if biased else None
+        o = 0
         for i, e in enumerate(knobs):
-            kn.append({'name': e['name'], 'unit': S.UNIT.get(e['letter'], ''), 'assumed': e['name'].lower() in assumed, 'values': [e['value'] * f for f in steps],
-                       'mid': list(steps).index(1.0), 'runs': runs[i * len(steps):(i + 1) * len(steps)],
-                       'dcruns': dcruns[i * len(steps):(i + 1) * len(steps)] if dcruns else None})
+            kn.append({'name': e['name'], 'unit': S.UNIT.get(e['letter'], ''), 'assumed': e['name'].lower() in assumed, 'values': [e['value'] * f_ for f_ in Fs[i]],
+                       'log': True, 'fine': True, 'mid': Fs[i].index(1.0), 'runs': Rs[i], 'dcruns': dcruns[o:o + len(Fs[i])] if dcruns else None})
+            o += len(Fs[i])
     printed = []
     for x in measured['compare']:
         printed.append({'symbol': x['symbol'], 'printed': x['printed'], 'solved': pack(degrees(x['expr'], x['solved'])) if x['solved'] is not None else None,
@@ -301,10 +369,10 @@ def circuit_view(R, circ, measured, steps=(0.25, 0.4, 0.63, 1.0, 1.6, 2.5, 4.0))
              for e in S.parse(circ.get('netlist'))]
     tran = ana.lower().split()[:3] if ana.lower().startswith('tran') else None   # (2026-11-30) a transient: values are at its last time
     return {'title': circ.get('title_ko') or circ.get('panel') or '회로', 'panel': circ.get('panel'), 'ac': ac, 'edges': edges, 'base': base[0], 'dc': dc,
-            'tran_end': (S.num(tran[2]) if tran and len(tran) > 2 else None), 'frames': frames, 'times': times,
+            'tran_end': (S.num(tran[2]) if tran and len(tran) > 2 else None), 'frames': frames, 'times': times, 'fine': True,   # fine: states close enough to be joined (2026-12-01)
             'i_floor': current_floor(circ.get('netlist')),
             'elements': list(places.values()), 'knobs': kn, 'printed': printed, 'asked': asked, 'given': given, 'netlist': circ.get('netlist'),
-            'explore': bool(circ.get('explore_netlist')), 'ok': ok}
+            'explore': bool(circ.get('explore_netlist')), 'ok': ok, 'plan': planview}
 
 
 def degrees(expr, z):

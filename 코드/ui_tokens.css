@@ -1,14 +1,16 @@
-/* 움직이는 PDF - design system v2 (2026-11-29).
-   Plan: a tool in the spirit of macOS Preview, not a marketing page. The document is the hero; the chrome recedes into translucent
-   material; one accent (system blue) marks the one thing to do next; the figure's own colours carry meaning (orange high, blue low).
-   Type: Pretendard Variable everywhere (Inter-based Latin + Source Han Korean, OFL, bundled in 코드/fonts) so Windows looks as it does
-   on a Mac. Sizes follow the macOS text styles scaled for the web (11 / 12 / 13 / 15 / 17 / 22), weights 400 / 510 / 590, tracking
-   tightened as size grows (Inter's own curve), tabular figures wherever numbers change.
-   Shape: concentric corners (window 12, card 10, control 7, small 5); push buttons are rounded rectangles as in macOS, not pills.
-   Depth: no shadows except on things that float (the paper page, popovers, the sheet); layers are told apart by material and tone.
-   Dark: the macOS window palette (canvas #1e1e20, panels a step lighter, hairlines at 8 % white), never pure black; the paper is
-   dimmed a little rather than inverted. Motion: 200 ms ease-out for state, 500 ms sheet curve, nothing that moves on its own except
-   the current in a circuit (pausable, still under reduced motion). */
+/* 움직이는 PDF - design system v3 (2026-12-01), after Apple's Liquid Glass (iOS 26 / macOS Tahoe 26, refined in 27).
+   What changed from v2 (macOS Preview before Tahoe, kept as 보관/ui_tokens_2026-12-01.css), and why:
+   Layers: the document is the content; controls are a second layer that floats above it in glass. Glass is only for that layer
+     (toolbar groups, the page turner, popovers, the island); never glass on glass, never on the paper, never under text over busy
+     content. Large surfaces (sidebar, inspector) are quieter and more opaque, and run to the window edge as in 27.
+   Shape: one family of continuous corners. Everything that can be a capsule is one (controls, chips, the page turner); a container's
+     corner is its child's corner plus the padding between them (window 20, card 16, inner 16 - padding, never under 4).
+   Colour: one tint, the 2025 system blue, on the single primary action of a view; everything else takes its colour from the
+     content behind it. Status colours only on status.
+   Type: Pretendard Variable at the macOS sizes (11 / 12 / 13 / 15 / 17 / 22 / 26); titles are bolder and left-aligned.
+   Motion: springs (Apple's smooth, snappy and bouncy presets as linear() curves, computed, not Apple's own CSS); a press sinks a
+     control slightly; nothing moves on its own except the current in a circuit. Reduced motion: short fades, no scaling.
+   Numbers are our own unless the notes say Apple publishes them: 설계/디자인개편/apple_design_notes.md. */
 @font-face{font-family:"Pretendard Variable";font-weight:45 920;font-style:normal;font-display:swap;
   src:url("/fonts/PretendardVariable.woff2") format("woff2"),url("/코드/fonts/PretendardVariable.woff2") format("woff2"),local("Pretendard Variable")}
 :root{
@@ -16,40 +18,62 @@
   --math:"STIX Two Text","Cambria Math",Cambria,"Times New Roman",serif;
   --mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace;
   /* type scale: size / line-height / tracking */
-  --t-cap2:11px;--t-cap:12px;--t-body:13px;--t-call:15px;--t-head:17px;--t-title:22px;
+  --t-cap2:12px;--t-cap:13px;--t-body:14px;--t-call:16px;--t-head:17px;--t-title:22px;--t-large:26px;
   --tr-cap:0;--tr-body:-.003em;--tr-call:-.009em;--tr-head:-.013em;--tr-title:-.019em;
-  --w-reg:400;--w-med:510;--w-semi:590;--w-bold:680;
+  --w-reg:400;--w-med:510;--w-semi:600;--w-bold:700;
   /* light */
-  --canvas:#eeeef0;--window:#f5f5f7;--material:rgba(246,246,248,.78);--panel:#fbfbfd;--raised:#ffffff;--paper:#ffffff;
-  --label:#1d1d1f;--label-2:rgba(29,29,31,.62);--label-3:rgba(29,29,31,.36);--label-4:rgba(29,29,31,.18);
-  --sep:rgba(60,60,67,.12);--sep-strong:rgba(60,60,67,.2);
+  --canvas:#f2f2f7;--window:#f7f7fa;--panel:#ffffff;--raised:#ffffff;--paper:#ffffff;
+  --label:#1d1d1f;--label-2:rgba(29,29,31,.7);--label-3:rgba(29,29,31,.5);--label-4:rgba(29,29,31,.18);
+  --sep:rgba(60,60,67,.1);--sep-strong:rgba(60,60,67,.18);
   --fill:rgba(118,118,128,.12);--fill-2:rgba(118,118,128,.2);--fill-3:rgba(118,118,128,.08);
-  --accent:#0071e3;--accent-hi:#0077ed;--accent-lo:#006edb;--accent-text:#0066cc;--accent-wash:rgba(0,113,227,.08);--accent-wash-2:rgba(0,113,227,.14);
-  --ok:#248a3d;--ok-wash:rgba(52,199,89,.12);--bad:#d70015;--bad-wash:rgba(255,59,48,.1);
-  --paper-shadow:0 0 0 .5px rgba(0,0,0,.1),0 1px 2px rgba(0,0,0,.04),0 6px 20px rgba(0,0,0,.06);
-  --float-shadow:0 0 0 .5px rgba(0,0,0,.1),0 8px 28px rgba(0,0,0,.14);
+  --accent:#0088ff;--accent-hi:#1f96ff;--accent-lo:#0079e6;--accent-text:#0064c8;--accent-fill:#0071e3;--accent-fill-hi:#006bd6;--accent-fill-lo:#0062c4;--accent-wash:rgba(0,136,255,.1);--accent-wash-2:rgba(0,136,255,.18);
+  --ok:#1b7332;--ok-wash:rgba(52,199,89,.14);--bad:#d70015;--bad-wash:rgba(255,56,60,.12);
+  /* glass: the tint of small controls, of large surfaces, what the backdrop is put through, and the rims that give it an edge */
+  --material:rgba(246,246,248,.78);--glass:rgba(255,255,255,.58);--glass-lg:rgba(248,248,251,.82);--glass-solid:#fafafc;
+  --glass-fx:blur(22px) saturate(180%);
+  --rim:inset 0 1px 0 rgba(255,255,255,.85),inset 0 0 0 .5px rgba(255,255,255,.45),inset 0 -1px 0 rgba(0,0,0,.04),0 0 0 .5px rgba(0,0,0,.08),0 8px 24px rgba(0,0,0,.1),0 1px 3px rgba(0,0,0,.06);
+  --rim-sm:inset 0 1px 0 rgba(255,255,255,.8),inset 0 0 0 .5px rgba(255,255,255,.4),0 0 0 .5px rgba(0,0,0,.08),0 2px 8px rgba(0,0,0,.08);
+  --rim-tint:inset 0 1px 0 rgba(255,255,255,.34),inset 0 0 0 .5px rgba(255,255,255,.2),0 0 0 .5px rgba(0,88,190,.3),0 4px 14px rgba(0,136,255,.28);
+  --thumb:0 0 0 .5px rgba(0,0,0,.1),0 2px 6px rgba(0,0,0,.2),inset 0 1px 0 rgba(255,255,255,.9);
+  --paper-shadow:0 0 0 .5px rgba(0,0,0,.08),0 1px 2px rgba(0,0,0,.04),0 10px 30px rgba(0,0,0,.08);
+  --float-shadow:0 0 0 .5px rgba(0,0,0,.08),0 10px 30px rgba(0,0,0,.14);
   --paper-filter:none;--glyph:currentColor;
-  --r-win:12px;--r-card:10px;--r-ctl:7px;--r-sm:5px;
+  --r-win:20px;--r-card:16px;--r-ctl:10px;--r-sm:6px;--r-cap:999px;
+  --h-ctl:28px;--h-bar:36px;--h-big:44px;
   --ease:cubic-bezier(.25,.1,.25,1);--ease-out:cubic-bezier(.2,.8,.2,1);--ease-sheet:cubic-bezier(.32,.72,0,1);
+  --spring-smooth:cubic-bezier(.2,.8,.2,1);--spring-snappy:cubic-bezier(.2,.9,.25,1);--spring-bouncy:cubic-bezier(.3,1.35,.5,1);
+  --d-smooth:420ms;--d-snappy:360ms;--d-bouncy:460ms;
   --t1:120ms;--t2:200ms;--t3:320ms;--t4:500ms;
   --v-hi:#e66100;--v-mid:#9a9aa0;--v-lo:#1f6fd1;
-  /* names used by pages written before v2 */
+  /* names used by pages written before v3 */
   --bg:var(--canvas);--surface:var(--panel);--surface-2:var(--raised);--hair:var(--sep);--bar:var(--material);
   --r-pill:999px;--r-l:var(--r-win);--r-m:var(--r-card);--r-s:var(--r-ctl);
   --pop-shadow:var(--float-shadow);--page-shadow:var(--paper-shadow);--accent-tint:var(--accent-wash);--link:var(--accent-text);
-  --fs-head:var(--t-head);--fs-title:var(--t-title);--fs-body:var(--t-body);--sidew:216px;--inspw:340px;
+  --fs-head:var(--t-head);--fs-title:var(--t-title);--fs-body:var(--t-body);--sidew:232px;--inspw:340px;
   color-scheme:light dark;
 }
 @media (prefers-color-scheme:dark){:root{
-  --canvas:#1e1e20;--window:#232325;--material:rgba(44,44,46,.72);--panel:#262628;--raised:#323234;--paper:#f2f2f2;
-  --label:rgba(255,255,255,.92);--label-2:rgba(235,235,245,.6);--label-3:rgba(235,235,245,.34);--label-4:rgba(235,235,245,.16);
+  --canvas:#1c1c1e;--window:#222224;--panel:#262628;--raised:#2f2f32;--paper:#f2f2f2;
+  --label:rgba(255,255,255,.92);--label-2:rgba(235,235,245,.68);--label-3:rgba(235,235,245,.5);--label-4:rgba(235,235,245,.16);
   --sep:rgba(255,255,255,.08);--sep-strong:rgba(255,255,255,.14);
-  --fill:rgba(118,118,128,.24);--fill-2:rgba(118,118,128,.34);--fill-3:rgba(118,118,128,.14);
-  --accent:#0a7cff;--accent-hi:#2189ff;--accent-lo:#0071e3;--accent-text:#409cff;--accent-wash:rgba(10,132,255,.14);--accent-wash-2:rgba(10,132,255,.24);
-  --ok:#32d74b;--ok-wash:rgba(50,215,75,.14);--bad:#ff6961;--bad-wash:rgba(255,69,58,.16);
-  --paper-shadow:0 0 0 .5px rgba(255,255,255,.1),0 8px 30px rgba(0,0,0,.45);
-  --float-shadow:0 0 0 .5px rgba(255,255,255,.12),0 10px 32px rgba(0,0,0,.5);
+  --fill:rgba(118,118,128,.24);--fill-2:rgba(118,118,128,.36);--fill-3:rgba(118,118,128,.14);
+  --accent:#0091ff;--accent-hi:#2ba1ff;--accent-lo:#0080e6;--accent-text:#4aa8ff;--accent-wash:rgba(0,145,255,.16);--accent-wash-2:rgba(0,145,255,.28);
+  --ok:#32d74b;--ok-wash:rgba(50,215,75,.16);--bad:#ff6961;--bad-wash:rgba(255,69,58,.18);
+  --material:rgba(44,44,46,.72);--glass:rgba(62,62,66,.56);--glass-lg:rgba(34,34,37,.84);--glass-solid:#2a2a2d;
+  --rim:inset 0 1px 0 rgba(255,255,255,.2),inset 0 0 0 .5px rgba(255,255,255,.12),inset 0 -1px 0 rgba(0,0,0,.2),0 0 0 .5px rgba(0,0,0,.5),0 12px 32px rgba(0,0,0,.45),0 1px 3px rgba(0,0,0,.3);
+  --rim-sm:inset 0 1px 0 rgba(255,255,255,.18),inset 0 0 0 .5px rgba(255,255,255,.1),0 0 0 .5px rgba(0,0,0,.5),0 3px 10px rgba(0,0,0,.35);
+  --rim-tint:inset 0 1px 0 rgba(255,255,255,.3),inset 0 0 0 .5px rgba(255,255,255,.16),0 0 0 .5px rgba(0,0,0,.4),0 4px 16px rgba(0,145,255,.3);
+  --thumb:0 0 0 .5px rgba(0,0,0,.4),0 2px 6px rgba(0,0,0,.45),inset 0 1px 0 rgba(255,255,255,.9);
+  --paper-shadow:0 0 0 .5px rgba(255,255,255,.1),0 10px 34px rgba(0,0,0,.5);
+  --float-shadow:0 0 0 .5px rgba(255,255,255,.12),0 12px 34px rgba(0,0,0,.55);
   --paper-filter:brightness(.9) contrast(1.03);
+}}
+/* the spring presets as linear() curves (duration 0.5 s with bounce 0, 0.15, 0.3, run until the residue is under 0.1 %) */
+@supports (animation-timing-function:linear(0,1)){:root{
+  --spring-smooth:linear(0,.0596,.186,.3294,.4656,.584,.6819,.7601,.821,.8677,.9029,.9292,.9487,.963,.9734,.9809,.9864,.9903,.9931,.9951,.9966,.9976,.9983,.9988,1);
+  --spring-snappy:linear(0,.0574,.1854,.3373,.486,.6177,.7267,.8125,.8771,.9239,.9564,.9781,.9918,.9999,1.0041,1.0059,1.0063,1.0058,1.005,1.004,1.0031,1.0023,1.0016,1.0011,1);
+  --spring-bouncy:linear(0,.0784,.2517,.4517,.6377,.7897,.9017,.9761,1.0198,1.0405,1.046,1.0424,1.0344,1.0252,1.0167,1.0097,1.0045,1.0011,.9991,.9981,.9979,.998,.9984,.9988,1);
+  --d-smooth:750ms;--d-snappy:720ms;--d-bouncy:840ms;
 }}
 *,*::before,*::after{box-sizing:border-box}
 html{-webkit-text-size-adjust:100%;text-rendering:optimizeLegibility}
@@ -69,58 +93,67 @@ a{color:var(--accent-text);text-decoration:none}a:hover{text-decoration:underlin
 .t-body{font-size:var(--t-body);line-height:1.45}
 .t-cap{font-size:var(--t-cap);line-height:1.34;letter-spacing:var(--tr-cap);color:var(--label-2)}
 .secondary{color:var(--label-2)}.tertiary{color:var(--label-3)}
-/* focus: the macOS ring, outside the control */
+/* focus: a ring that follows the control's own shape, outside it */
 :focus{outline:none}
-:focus-visible{outline:none;box-shadow:0 0 0 3px var(--accent-wash-2),0 0 0 1px var(--accent)!important;border-radius:var(--r-ctl)}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 /* scrollbars: thin and quiet */
 *{scrollbar-width:thin;scrollbar-color:var(--label-4) transparent}
 ::-webkit-scrollbar{width:11px;height:11px}::-webkit-scrollbar-track{background:transparent}
 ::-webkit-scrollbar-thumb{background:var(--label-4);border-radius:8px;border:3px solid transparent;background-clip:content-box}
 ::-webkit-scrollbar-thumb:hover{background-color:var(--label-3)}::-webkit-scrollbar-corner{background:transparent}
-/* push buttons (macOS), one default button per view */
-.btn{appearance:none;display:inline-flex;align-items:center;justify-content:center;gap:6px;height:28px;padding:0 12px;border:0;border-radius:var(--r-ctl);
+/* glass: only for controls that float above content. Without backdrop-filter, or when the person asks for less transparency or
+   more contrast, the surface is opaque. */
+.glass{background:var(--glass);-webkit-backdrop-filter:var(--glass-fx);backdrop-filter:var(--glass-fx);box-shadow:var(--rim-sm)}
+@supports not ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){.glass{background:var(--glass-solid)}}
+/* buttons: capsules. In the content layer they are quiet fills; the one primary action of a view carries the tint. */
+.btn{appearance:none;display:inline-flex;align-items:center;justify-content:center;gap:6px;height:var(--h-ctl);padding:0 14px;border:0;border-radius:var(--r-cap);
   font-size:var(--t-body);font-weight:var(--w-med);line-height:1;white-space:nowrap;cursor:default;user-select:none;
-  background:var(--raised);color:var(--label);box-shadow:0 0 0 .5px var(--sep-strong),0 1px 1px rgba(0,0,0,.04);
-  transition:background var(--t1) var(--ease),box-shadow var(--t1) var(--ease),opacity var(--t1) var(--ease)}
-.btn:hover{background:color-mix(in srgb,var(--raised) 92%,var(--label))}
-.btn:active{background:color-mix(in srgb,var(--raised) 84%,var(--label))}
-.btn.primary{background:var(--accent);color:#fff;box-shadow:inset 0 .5px 0 rgba(255,255,255,.18),0 1px 2px rgba(0,113,227,.25)}
-.btn.primary:hover{background:var(--accent-hi)}.btn.primary:active{background:var(--accent-lo)}
-.btn.quiet{background:transparent;box-shadow:none;color:var(--accent-text);padding:0 8px}
+  background:var(--fill);color:var(--label);
+  transition:background var(--t2) var(--ease),box-shadow var(--t2) var(--ease),opacity var(--t1) var(--ease),transform var(--d-snappy) var(--spring-snappy),filter var(--t1) var(--ease)}
+.btn:hover{background:var(--fill-2)}
+.btn:active{transform:scale(.97);transition-duration:var(--t1),var(--t1),var(--t1),80ms,var(--t1)}
+.btn.primary{background:var(--accent-fill);color:#fff;font-weight:var(--w-semi);box-shadow:var(--rim-tint)}
+.btn.primary:hover{background:var(--accent-fill-hi)}.btn.primary:active{background:var(--accent-fill-lo)}
+.btn.quiet{background:transparent;color:var(--accent-text);padding:0 10px}
 .btn.quiet:hover{background:var(--fill-3)}
-.btn.icon{width:28px;padding:0;background:transparent;box-shadow:none;color:var(--label-2)}
-.btn.icon:hover{background:var(--fill-3);color:var(--label)}
-.btn.large{height:34px;padding:0 16px;font-size:var(--t-call);border-radius:8px}
+.btn.icon{width:var(--h-ctl);padding:0;background:transparent;color:var(--label-2)}
+.btn.icon:hover{background:var(--fill);color:var(--label)}
+.btn.large{height:var(--h-big);padding:0 22px;font-size:var(--t-call);letter-spacing:var(--tr-call)}
 .btn.wide{width:100%}
 .btn:disabled{opacity:.4;pointer-events:none}
-.btn.on{background:var(--accent);color:#fff}
+.btn.on{background:var(--accent-fill);color:#fff}
 .btn svg{width:16px;height:16px;flex:none}
-.btn.small{height:24px;padding:0 9px;font-size:var(--t-cap);border-radius:6px}
-.btn.tinted{background:var(--accent-wash);color:var(--accent-text);box-shadow:none}.btn.tinted:hover{background:var(--accent-wash-2)}
-.btn.plain{background:transparent;box-shadow:none;color:var(--accent-text)}.btn.plain:hover{background:var(--fill-3)}
+.btn.small{height:24px;padding:0 11px;font-size:var(--t-cap)}
+.btn.tinted{background:var(--accent-wash);color:var(--accent-text)}.btn.tinted:hover{background:var(--accent-wash-2)}
+.btn.plain{background:transparent;color:var(--accent-text)}.btn.plain:hover{background:var(--fill-3)}
 .caption,.sub{font-size:var(--t-cap);line-height:1.38;color:var(--label-2)}
-/* segmented control */
-.seg{display:flex;padding:2px;gap:2px;border-radius:8px;background:var(--fill)}
-.seg button{flex:1;appearance:none;border:0;background:transparent;height:24px;border-radius:6px;font-size:var(--t-body);font-weight:var(--w-med);color:var(--label);
+/* segmented control: a capsule trough, the choice a raised capsule in it */
+.seg{display:flex;padding:2px;gap:2px;border-radius:var(--r-cap);background:var(--fill)}
+.seg button{flex:1;appearance:none;border:0;background:transparent;height:26px;padding:0 12px;border-radius:var(--r-cap);font-size:var(--t-body);font-weight:var(--w-med);color:var(--label);
   cursor:default;transition:background var(--t2) var(--ease),box-shadow var(--t2) var(--ease)}
-.seg button[aria-checked="true"],.seg button.on,.seg button.sel{background:var(--raised);box-shadow:0 0 0 .5px var(--sep-strong),0 1px 2px rgba(0,0,0,.1)}
-/* switch */
-.switch{position:relative;display:inline-block;width:32px;height:20px;flex:none}
+.seg button:hover{background:var(--fill-3)}
+.seg button[aria-checked="true"],.seg button.on,.seg button.sel{background:var(--raised);box-shadow:var(--thumb)}
+/* switch: a capsule thumb that slides in a capsule track */
+.switch{position:relative;display:inline-block;width:40px;height:24px;flex:none}
 .switch input{position:absolute;inset:0;opacity:0;margin:0;cursor:default}
-.switch span{position:absolute;inset:0;border-radius:10px;background:var(--fill-2);transition:background var(--t2) var(--ease);pointer-events:none}
-.switch span::after{content:"";position:absolute;left:2px;top:2px;width:16px;height:16px;border-radius:50%;background:#fff;
-  box-shadow:0 0 0 .5px rgba(0,0,0,.08),0 1px 2px rgba(0,0,0,.22);transition:transform var(--t2) var(--ease-out)}
+.switch span{position:absolute;inset:0;border-radius:12px;background:var(--fill-2);transition:background var(--t3) var(--ease);pointer-events:none}
+.switch span::after{content:"";position:absolute;left:2px;top:2px;width:24px;height:20px;border-radius:10px;background:#fff;
+  box-shadow:var(--thumb);transition:transform var(--d-snappy) var(--spring-snappy),width var(--t2) var(--ease)}
 .switch input:checked+span{background:var(--accent)}.switch input:checked+span::after{transform:translateX(12px)}
-.switch input:focus-visible+span{box-shadow:0 0 0 3px var(--accent-wash-2)}
-.row-toggle{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:32px;font-size:var(--t-body)}
-/* slider */
-input[type=range]{-webkit-appearance:none;appearance:none;width:100%;height:20px;background:transparent;margin:0}
-input[type=range]::-webkit-slider-runnable-track{height:4px;border-radius:2px;background:var(--fill-2)}
-input[type=range]::-moz-range-track{height:4px;border-radius:2px;background:var(--fill-2)}
-input[type=range]::-moz-range-progress{height:4px;border-radius:2px;background:var(--accent)}
-input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:18px;height:18px;margin-top:-7px;border-radius:50%;background:#fff;
-  box-shadow:0 0 0 .5px rgba(0,0,0,.14),0 1px 3px rgba(0,0,0,.24)}
-input[type=range]::-moz-range-thumb{width:18px;height:18px;border:0;border-radius:50%;background:#fff;box-shadow:0 0 0 .5px rgba(0,0,0,.14),0 1px 3px rgba(0,0,0,.24)}
+.switch input:active+span::after{width:27px}.switch input:checked:active+span::after{transform:translateX(9px)}
+.switch input:focus-visible+span{outline:2px solid var(--accent);outline-offset:2px}
+.row-toggle{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:36px;font-size:var(--t-body)}
+/* slider: a thicker capsule track and a capsule thumb */
+input[type=range]{-webkit-appearance:none;appearance:none;width:100%;height:24px;background:transparent;margin:0}
+input[type=range]::-webkit-slider-runnable-track{height:6px;border-radius:3px;background:var(--fill-2)}
+input[type=range]::-moz-range-track{height:6px;border-radius:3px;background:var(--fill-2)}
+input[type=range]::-moz-range-progress{height:6px;border-radius:3px;background:var(--accent)}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:26px;height:18px;margin-top:-6px;border-radius:9px;background:#fff;box-shadow:var(--thumb);
+  transition:transform var(--d-snappy) var(--spring-snappy)}
+input[type=range]::-moz-range-thumb{width:26px;height:18px;border:0;border-radius:9px;background:#fff;box-shadow:var(--thumb)}
+input[type=range]:active::-webkit-slider-thumb{transform:scale(1.12)}
+input[type=range]:focus-visible{outline:none}input[type=range]:focus-visible::-webkit-slider-thumb{outline:2px solid var(--accent);outline-offset:2px}
+input[type=range]:focus-visible::-moz-range-thumb{outline:2px solid var(--accent);outline-offset:2px}
 /* grouped list (Settings style) */
 .group{background:var(--raised);border-radius:var(--r-card);box-shadow:0 0 0 .5px var(--sep)}
 .group>*+*{border-top:.5px solid var(--sep)}
@@ -130,51 +163,63 @@ table.vals th{font-size:var(--t-cap);font-weight:var(--w-med);color:var(--label-
 table.vals td{padding:7px 0;border-top:.5px solid var(--sep);font-variant-numeric:tabular-nums}
 table.vals td.n,table.vals th.n{text-align:right}
 table.vals tr.hi td{background:var(--accent-wash)}
-.badge{display:inline-flex;align-items:center;height:18px;padding:0 6px;border-radius:var(--r-sm);font-size:var(--t-cap2);font-weight:var(--w-semi);letter-spacing:0}
+.badge{display:inline-flex;align-items:center;height:18px;padding:0 7px;border-radius:9px;font-size:var(--t-cap2);font-weight:var(--w-semi);letter-spacing:0}
 .badge.ok{color:var(--ok);background:var(--ok-wash)}.badge.bad{color:var(--bad);background:var(--bad-wash)}.badge.mute{color:var(--label-2);background:var(--fill-3)}
 /* labels written on the paper: a paper-coloured halo keeps the drawing legible */
 text.lbl{font-family:var(--font);font-weight:var(--w-semi);letter-spacing:0;paint-order:stroke;stroke:#fff;stroke-width:.3em;stroke-linejoin:round;stroke-opacity:.92;font-variant-numeric:tabular-nums}
-details>summary{cursor:default;list-style:none;font-size:var(--t-body);color:var(--label-2);display:flex;align-items:center;gap:6px;min-height:28px}
+details>summary{cursor:default;list-style:none;font-size:var(--t-body);color:var(--label-2);display:flex;align-items:center;gap:6px;min-height:32px;border-radius:var(--r-ctl)}
 details>summary::-webkit-details-marker{display:none}
 details>summary::before{content:"";width:5px;height:5px;border-right:1.5px solid currentColor;border-bottom:1.5px solid currentColor;transform:rotate(-45deg);
-  transition:transform var(--t2) var(--ease);margin:0 3px}
+  transition:transform var(--d-snappy) var(--spring-snappy);margin:0 3px}
 details[open]>summary::before{transform:rotate(45deg)}
 /* result pages (one layout for circuit, explain, region and solid pages): the page as paper on the left, an inspector on the right */
-body.rp>header{padding:20px 28px 0;max-width:1320px;margin:0 auto}
-body.rp>header h1{font-size:var(--t-title);line-height:1.18;letter-spacing:var(--tr-title);font-weight:var(--w-bold);margin:0 0 6px}
+body.rp>header{padding:24px 28px 0;max-width:1320px;margin:0 auto}
+body.rp>header h1{font-size:var(--t-large);line-height:1.15;letter-spacing:var(--tr-title);font-weight:var(--w-bold);margin:0 0 6px}
 body.rp>header p{margin:0;color:var(--label-2);font-size:var(--t-body);line-height:1.5;max-width:68ch}
 html.framed body.rp>header{padding-top:16px}
 html.framed body.rp>header h1{display:none}
 body.rp section{max-width:1320px;margin:20px auto 40px;padding:0 28px}
 body.rp .cap{display:flex;gap:10px;align-items:baseline;margin-bottom:10px;min-width:0}
-body.rp .cap h2{font-size:var(--t-call);line-height:1.3;letter-spacing:var(--tr-call);font-weight:var(--w-semi);margin:0}
+body.rp .cap h2{font-size:var(--t-head);line-height:1.3;letter-spacing:var(--tr-head);font-weight:var(--w-bold);margin:0}
 body.rp .cap span{color:var(--label-2);font-size:var(--t-cap);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-body.rp .row{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:20px;align-items:start}
-body.rp .sheet{position:relative;background:var(--paper);box-shadow:var(--paper-shadow);overflow:hidden}
+body.rp .row{display:grid;grid-template-columns:minmax(0,1fr) 332px;gap:20px;align-items:start}
+body.rp .sheet{position:relative;background:var(--paper);box-shadow:var(--paper-shadow);overflow:hidden;border-radius:var(--r-ctl)}
 body.rp .sheet img{display:block;width:100%;filter:var(--paper-filter)}
-body.rp .panel{background:var(--panel);border-radius:var(--r-win);box-shadow:0 0 0 .5px var(--sep-strong);padding:16px;position:sticky;top:16px;max-height:calc(100vh - 32px);overflow:auto}
-body.rp .panel h3{font-size:var(--t-cap2);line-height:1.3;margin:20px 0 8px;color:var(--label-2);font-weight:var(--w-semi);letter-spacing:.01em}
+body.rp .panel{background:var(--panel);border-radius:var(--r-win);box-shadow:0 0 0 .5px var(--sep),0 8px 28px rgba(0,0,0,.06);padding:18px;position:sticky;top:16px;max-height:calc(100vh - 32px);overflow:auto}
+body.rp .panel h3{font-size:var(--t-call);line-height:1.3;margin:22px 0 8px;color:var(--label);font-weight:var(--w-bold);letter-spacing:var(--tr-call)}
 body.rp .panel h3:first-child{margin-top:0}
 body.rp .panel .seg{margin:2px 0 4px}
 body.rp .big{font-size:var(--t-title);line-height:1.18;font-weight:var(--w-semi);letter-spacing:var(--tr-title);margin:2px 0;font-variant-numeric:tabular-nums}
 body.rp .mut{color:var(--label-2);font-size:var(--t-cap);line-height:1.4}
 body.rp .ctl{margin:14px 0}
 body.rp .ctl label{display:flex;justify-content:space-between;align-items:baseline;gap:8px;font-size:var(--t-body);margin-bottom:4px}
-body.rp .ctl label b,body.rp .ctl label output,body.rp .ctl label span:last-child{font-weight:var(--w-med);font-variant-numeric:tabular-nums}
+body.rp .ctl label b,body.rp .ctl label output,body.rp .ctl label span:last-child{font-weight:var(--w-semi);font-variant-numeric:tabular-nums}
 body.rp .chk{display:flex;gap:8px;align-items:center;font-size:var(--t-body);margin:8px 0}
-body.rp .chk input[type=checkbox]{width:14px;height:14px;margin:0;accent-color:var(--accent)}
+body.rp .chk input[type=checkbox]{width:16px;height:16px;margin:0;accent-color:var(--accent)}
 body.rp .note{font-size:var(--t-cap);color:var(--label-2);margin-top:12px;line-height:1.5}
 body.rp .panel table{border-collapse:collapse;width:100%;font-size:var(--t-cap)}
-body.rp .panel td,body.rp .panel th{padding:6px 4px;box-shadow:inset 0 -.5px 0 var(--sep);text-align:left;vertical-align:baseline}
+body.rp .panel td,body.rp .panel th{padding:7px 4px;box-shadow:inset 0 -.5px 0 var(--sep);text-align:left;vertical-align:baseline}
 body.rp .panel th{font-weight:var(--w-med);color:var(--label-2)}
 body.rp .panel td.n,body.rp .panel th.n{text-align:right;font-variant-numeric:tabular-nums}
 body.rp .panel tr.hi td{background:var(--accent-wash)}
 body.rp .ok{color:var(--ok)}
 body.rp .bad{color:var(--bad)}
-body.rp .btn.float{background:var(--material);-webkit-backdrop-filter:saturate(180%) blur(20px);backdrop-filter:saturate(180%) blur(20px);box-shadow:var(--float-shadow);color:var(--label)}
+/* a control floating over the paper: the figure under it may be animating (the current in a circuit), so it is a tinted solid with
+   a glass rim instead of a live blur, which would be recomputed on every frame */
+body.rp .btn.float{background:color-mix(in srgb,var(--raised) 90%,transparent);box-shadow:var(--rim-sm);color:var(--label)}
 @media (max-width:900px){body.rp .row{grid-template-columns:1fr}body.rp .panel{position:static;max-height:none}body.rp section{padding:0 16px}body.rp>header{padding:16px 16px 0}}
 /* symbols set as a textbook sets them: serif italic quantity, smaller lowered subscript, upright digits */
 .sym{font-family:var(--math);font-size:1.1em;line-height:1;white-space:nowrap;letter-spacing:0}.sym i{font-style:italic}.sym sub{font-size:.7em;vertical-align:-.3em;line-height:0;font-style:italic;margin-left:.04em}.sym .up{font-style:normal}.sym-op{margin:0 .12em}
+.sym sup{font-size:.7em;vertical-align:.55em;line-height:0;margin-left:.04em}.sym sub .up,.sym sup .up{font-style:normal}.sym sub sub,.sym sup sup{font-size:.85em}
+sub.mt,sup.mt{font-size:.74em;line-height:0}
+.mt-rad{white-space:nowrap}.mt-rad>span{display:inline-block;border-top:.07em solid currentColor;padding:.02em .1em 0 .06em;margin-left:-.03em;line-height:1.15}
+.mt-bar{text-decoration:overline;text-decoration-thickness:.07em}
+/* the same parts inside an SVG label: an italic quantity, a smaller script (MT.svg shifts it) */
+text .mi{font-family:var(--math);font-style:italic}text .ms{font-size:.8em}text .ms.mi{font-family:var(--math);font-style:italic}
 .dev-only{display:none!important}
 html.dev .dev-only{display:revert!important}
-@media (prefers-reduced-motion:reduce){*,*::before,*::after{transition-duration:1ms!important;animation-duration:1ms!important;scroll-behavior:auto!important}}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{transition-duration:1ms!important;animation-duration:1ms!important;animation-iteration-count:1!important;scroll-behavior:auto!important}
+  .btn:active{transform:none}}
+@media (prefers-reduced-transparency:reduce){.glass{background:var(--glass-solid);-webkit-backdrop-filter:none;backdrop-filter:none}}
+@media (prefers-contrast:more){.glass{background:Canvas;color:CanvasText;-webkit-backdrop-filter:none;backdrop-filter:none;box-shadow:0 0 0 1.5px CanvasText}
+  .btn{box-shadow:0 0 0 1px var(--label-2)}}

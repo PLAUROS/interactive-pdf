@@ -372,6 +372,7 @@ def run_job(J, key):
             set_step(J, 'cread', 'running')
 
             sk = {}                                                              # the stroke-choice call, when it is on (CIRCUIT_STROKES=choose)
+            pk = {}                                                              # the plan call, when it is on (CIRCUIT_PLAN, 2026-12-01)
 
             def ctell(step, **info):
                 try:
@@ -379,6 +380,14 @@ def run_job(J, key):
                         charge(info['usd'], 'cstrokes'); n_ = len(((info.get('answer') or {}).get('not_wire')) or [])
                         sk.update(usd=info['usd'], seconds=info['seconds'], image=info.get('image'),
                                   line='먼저 전선이 아닌 선분 %d개(소자 몸체, 화살표 등)를 골라 뺐습니다.' % n_)
+                    elif step == 'plan':                                         # (2026-12-01) shown with the view step, charged apart
+                        charge(info['usd'], 'cplan'); kept = info.get('kept') or []; ls = []
+                        for c in kept:
+                            if c['controls']:
+                                ls.append('%s: 움직일 것 %s, 곡선 %d개%s' % (c['title'], ', '.join(c['controls']), c['curves'], ', 구간 ' + ' · '.join(c['regions']) if c['regions'] else ''))
+                            ls += ['  뺀 것: %s' % r for r in c['left_out'][:6]]
+                        pk.update(usd=info['usd'], seconds=info['seconds'], any=any(c['controls'] for c in kept),
+                                  lines=['움직여 볼 것을 모델에게 물었습니다(계획 호출 %.4f달러, %.0f초).' % (info['usd'], info['seconds'])] + (ls or ['쓸 수 있는 계획이 없어 소자마다 슬라이더를 둡니다.']))
                     elif step == 'read':
                         charge(info['usd'], 'cread'); A_ = info['answer'] or {}
                         kind_ko = {'analog': '아날로그 회로', 'logic': '논리회로', 'block_diagram': '블록도', 'not_a_circuit': '회로 아님'}.get(A_.get('kind'), A_.get('kind'))
@@ -428,7 +437,8 @@ def run_job(J, key):
             # they are taken out, then the circuit is read (14 test figures: 13 open; 분야확장시험/회로점검/3단계_계획.md).
             # CIRCUIT_STROKES=off in the environment turns it off.
             out = CSP.run_figure(key, os.path.join(doc_dir(J['doc']), 'doc.pdf'), J['page'], J['rect'], d, 'circ', ctell,
-                                 strokes=None if os.environ.get('CIRCUIT_STROKES', 'choose') == 'off' else 'choose')   # SPICE route (2026-11-28)
+                                 strokes=None if os.environ.get('CIRCUIT_STROKES', 'choose') == 'off' else 'choose',   # SPICE route (2026-11-28)
+                                 plan=None if os.environ.get('CIRCUIT_PLAN', 'ask') == 'off' else 'ask')   # (2026-12-01) the interaction plan; CIRCUIT_PLAN=off turns it off
             io.open(os.path.join(d, 'circ_record.json'), 'w', encoding='utf-8').write(json.dumps(out['record'], ensure_ascii=False, indent=1, default=str))
             for k in ('csolve', 'ccheck'):
                 st = next(s for s in J['steps'] if s['key'] == k)
@@ -440,8 +450,9 @@ def run_job(J, key):
                 set_step(J, 'view', 'done', lines=['결과 화면을 만들었습니다: 입력을 누르면 원래 그림의 선이 1(빨강)과 0(파랑)으로 칠해지고, 순차회로는 클록을 한 번씩 넣어 볼 수 있습니다. ' + out['reason']])
             elif out['opened']:
                 io.open(os.path.join(d, 'view.html'), 'w', encoding='utf-8').write(out['html'])
-                J['outcome'] = {'opened': True, 'kind': 'circuit', 'tracer': '회로 읽기(SPICE)', 'menus': ['전류 흐름', '그림 위 전압·전류', '책의 답 따라가기'], 'route': 'circuit'}
-                set_step(J, 'view', 'done', lines=['결과 화면을 만들었습니다: 원래 그림 위에서 전류가 선을 따라 흐르고, 노드 전압과 소자 전류가 그림 위에 붙으며, 책의 답을 순서대로 짚어 볼 수 있습니다. ' + out['reason']])
+                J['outcome'] = {'opened': True, 'kind': 'circuit', 'tracer': '회로 읽기(SPICE)', 'menus': ['전류 흐름', '그림 위 전압·전류', '책의 답 따라가기'] + (['값 움직여 보기'] if pk.get('any') else []), 'route': 'circuit'}
+                set_step(J, 'view', 'done', lines=['결과 화면을 만들었습니다: 원래 그림 위에서 전류가 선을 따라 흐르고, 노드 전압과 소자 전류가 그림 위에 붙으며, 책의 답을 순서대로 짚어 볼 수 있습니다. ' + out['reason']] + (pk.get('lines') or []),
+                         **({'usd': pk['usd'], 'seconds': pk['seconds']} if pk else {}))
             else:
                 J['outcome'] = {'opened': False, 'reason': out['reason'], 'route': 'circuit'}
                 build_view(J, meta); set_step(J, 'view', 'done', lines=['그림을 잠근 채로 쪽을 보여 줍니다.'])
@@ -795,16 +806,19 @@ LOCKED = {'pw': None, 'fails': {}, 'all': []}
 SOURCE_URL = 'https://github.com/PLAUROS/interactive-pdf'
 LOGIN_PAGE = '''<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>움직이는 PDF</title><link rel="stylesheet" href="/ui.css"><style>
-:root{color-scheme:light}input{background:#fff;color:#1c1c1a}a{color:#2a5bd7}
-body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;font-family:'Pretendard Variable',system-ui,sans-serif;background:#f6f6f4;color:#1c1c1a}
-form{width:min(340px,88vw);display:flex;flex-direction:column;gap:12px}h1{font-size:20px;font-weight:650;margin:0 0 4px}
-p{margin:0;font-size:14px;line-height:1.5;color:#55554f}.err{color:#a3261a}
-input,button{font:inherit;font-size:15px;padding:11px 12px;border-radius:8px;border:1px solid #c9c9c2}input:focus,button:focus-visible{outline:2px solid #2a5bd7;outline-offset:1px}
-button{background:#1c1c1a;color:#fff;border-color:#1c1c1a;cursor:pointer}</style></head><body>
-<form method="post" action="/login"><h1>움직이는 PDF</h1><p>접속 암호를 입력하면 열립니다.</p>
+/* the same design as the service (ui.css, 2026-12-01): one card on the canvas, a capsule field and the view's one tinted action */
+body{min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px}
+form{width:min(380px,100%);display:flex;flex-direction:column;gap:12px;padding:36px 32px 28px;border-radius:32px;background:var(--panel);box-shadow:var(--paper-shadow)}
+h1{font-size:var(--t-large);line-height:1.15;letter-spacing:var(--tr-title);font-weight:var(--w-bold);margin:0}
+p{font-size:var(--t-call);letter-spacing:var(--tr-call);line-height:1.5;color:var(--label-2)}p.lead{margin:0 0 10px}
+input{height:var(--h-big);padding:0 18px;border:0;border-radius:var(--r-cap);background:var(--fill);color:var(--label);font-size:var(--t-call);letter-spacing:.1em}
+input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.err{color:var(--bad);font-size:var(--t-body);min-height:1.5em;margin:0}.fine{font-size:var(--t-cap);margin-top:6px;color:var(--label-2)}.fine a{color:inherit;text-decoration:underline;text-underline-offset:2px}
+</style></head><body>
+<form method="post" action="/login"><h1>움직이는 PDF</h1><p class="lead">접속 암호를 입력하면 열립니다.</p>
 <input type="password" name="password" aria-label="접속 암호" autocomplete="current-password" autofocus required>
-<button type="submit">들어가기</button><p class="err" role="alert">{{msg}}</p>
-<p>올린 PDF의 쪽과 그림은 계산을 위해 Anthropic API로 전송됩니다. <a href="{{src}}" rel="noopener">소스 코드</a> (AGPL-3.0)</p></form></body></html>'''
+<button class="btn primary large wide" type="submit">들어가기</button><p class="err" role="alert">{{msg}}</p>
+<p class="fine">올린 PDF의 쪽과 그림은 계산을 위해 Anthropic API로 전송됩니다. <a href="{{src}}" rel="noopener">소스 코드</a> (AGPL-3.0)</p></form></body></html>'''
 
 
 def lock_with(path):
