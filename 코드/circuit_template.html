@@ -22,6 +22,8 @@ text.lbl .mi{font-family:var(--math);font-style:italic;font-weight:500;font-size
 .plot text{font-family:var(--font);font-size:11.5px;fill:var(--label-2);font-variant-numeric:tabular-nums}.plot .mk{stroke:var(--label-3);stroke-width:1;stroke-dasharray:2 3}
 .plot polyline{fill:none;stroke-width:1.8;stroke-linejoin:round;stroke-linecap:round}
 .pv{font-size:var(--t-cap);color:var(--label-2);line-height:1.6}.pv i.dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:5px}
+[data-ch] button{height:auto;min-height:26px;padding:4px 8px;line-height:1.25}
+.seg .asdrawn{margin-left:5px;font-size:var(--t-cap2);font-weight:var(--w-med);color:var(--label-2)}
 .rg{display:inline-flex;height:18px;align-items:center;padding:0 8px;border-radius:9px;background:var(--accent-wash);color:var(--accent-text);font-size:var(--t-cap2);font-weight:var(--w-semi);margin-top:6px}
 text.lbl .sig{font-size:.86em;font-weight:500;fill:#6e6e73}
 </style></head><body class="rp">
@@ -254,9 +256,9 @@ D.figs.forEach(F => {
       // (2026-11-30) one scale for the circuit over the book's values and every slider step, so a slider that makes the current four
       // times larger makes the dots faster (each state was scaled to its own largest current, and 21 of 77 sliders changed nothing);
       // a step more than 100 times the book's values (a device model driven far out) saturates instead of setting the scale
-      const runsOf = c.knobs.flatMap(k => k.runs).concat(c.frames || []), dcOf = c.dc ? [c.dc, ...c.knobs.flatMap(k => k.dcruns || [])] : null;
+      const runsOf = c.knobs.flatMap(k => k.runs).concat(c.frames || [], c.combos || []), dcOf = c.dc ? [c.dc, ...c.knobs.flatMap(k => k.dcruns || [])] : null;
       const fMax = R => Math.max(...(R.flow || []).map(f => f ? cabs(cz(f)) : 0), 0), robust = (b0, arr) => Math.max(b0, ...arr.filter(m => !b0 || m <= 100 * b0), 1e-15);
-      const fAll = robust(fMax(c.base), runsOf.map(fMax)), fAllD = dcOf ? robust(fMax(c.dc), dcOf.map(R => Math.max(...(R.flow || []).map(f => f ? Math.abs(cz(f).re) : 0), 0))) : 1;
+      const fAll = robust(fMax(c.base) < (c.i_floor || 1e-12) ? 0 : fMax(c.base), runsOf.map(fMax)), fAllD = dcOf ? robust(fMax(c.dc), dcOf.map(R => Math.max(...(R.flow || []).map(f => f ? Math.abs(cz(f).re) : 0), 0))) : 1;
       const vM = (R, dcw) => Math.max(...Object.values(R.v || {}).map(cz).filter(Boolean).map(z => Math.abs(dcw || !c.ac ? z.re : cabs(z))), 0);
       const vAll = Math.max(robust(vM(dcOf ? c.dc : c.base, !!dcOf), (dcOf || runsOf).map(R => vM(R, !!dcOf))), 1e-9);
       return {c, base, flow, ring, vLab, iLab, nodePos, fAll, fAllD, vAll};
@@ -284,11 +286,14 @@ D.figs.forEach(F => {
       while (i < n - 2 && (up ? k.xs[i + 1] < u : k.xs[i + 1] > u)) i++; const d = k.xs[i + 1] - k.xs[i]; return i + (d ? Math.max(0, Math.min(1, (u - k.xs[i]) / d)) : 0); };
     const valOf = (k, x) => { const n = k.values.length, i = Math.max(0, Math.min(n - 2, Math.floor(x))), t = x - i, a = k.values[i], b = k.values[i + 1]; return k.log ? a * Math.pow(b / a, t) : a + (b - a) * t; };
     const memo = {};
-    function scen(ci){ const c = F.circuits[ci], s = state[ci]; if (!c.frames && s.k == null) return c.base;
+    // (2026-12-01) the positions of the figure's switches: state.ch is the position of each (null: all as drawn); every combination
+    // was computed (c.combos, the first choice slowest)
+    const drawnOf = c => (c.choices || []).map(ch => ch.drawn), comboAt = (c, ch) => ch.reduce((a, k, i) => a * c.choices[i].names.length + k, 0);
+    function scen(ci){ const c = F.circuits[ci], s = state[ci]; if (!c.frames && s.ch && c.combos) return c.combos[comboAt(c, s.ch)]; if (!c.frames && s.k == null) return c.base;
       const key = c.frames ? 't' + s.t : s.k + '_' + s.s, m = memo[ci]; if (m && m.key === key) return m.R;
       const R = c.frames ? between(c.frames, s.t, c.wrapq) : between(c.knobs[s.k].runs, s.s, c.wrapq); memo[ci] = {key, R}; return R; }
     // the DC operating point of a small-signal circuit drawn with its supplies (null for a pure DC or a pure small-signal circuit)
-    function scenDC(ci){ const c = F.circuits[ci], s = state[ci]; if (!c.dc) return null; const d = s.k == null ? null : c.knobs[s.k].dcruns; if (!d) return c.dc;
+    function scenDC(ci){ const c = F.circuits[ci], s = state[ci]; if (!c.dc) return null; if (s.ch && c.dccombos) return c.dccombos[comboAt(c, s.ch)] || c.dc; const d = s.k == null ? null : c.knobs[s.k].dcruns; if (!d) return c.dc;
       const i = Math.max(0, Math.min(d.length - 1, Math.floor(s.s))), A = d[i], B = d[i + 1]; return A && B ? mix(A, B, s.s - i, null) : A || B || c.dc; }
     function paint(){
       C2.forEach((X, ci) => { const c = X.c, R = scen(ci), ac = c.ac, Dc = scenDC(ci);
@@ -339,12 +344,15 @@ D.figs.forEach(F => {
       });
       pinned(); declutter();
       F.circuits.forEach((c, ci) => { const R = scen(ci);
+        if ((c.choices || []).length) { const cur = state[ci].ch || drawnOf(c);
+          c.choices.forEach((ch, k) => panel.querySelectorAll('[data-ch="' + ci + '_' + k + '"] button').forEach(b => b.classList.toggle('on', +b.dataset.j === cur[k])));
+          const cr = panel.querySelector('[data-crg="' + ci + '"]'), er = c.plan && c.plan.extra_regions, lb = er ? er[comboAt(c, cur)] : null; if (cr) cr.innerHTML = lb ? '<span class="rg">' + MT.html(lb) + '</span>' : ''; }
         c.knobs.forEach((k, ki) => { const s = panel.querySelector('input[data-c="' + ci + '"][data-k="' + ki + '"]'); if (s) panel.querySelector('[data-v="' + ci + '_' + ki + '"]').textContent = eng(valOf(k, state[ci].k === ki ? state[ci].s : k.mid), k.unit); });
         const t = panel.querySelector('[data-k="book' + ci + '"]'); if (!t) return;
         t.querySelectorAll('tr[data-p]').forEach(tr => { const p = c.printed[+tr.dataset.p], qv = qOf(R, p);
-          tr.querySelector('.n').textContent = c.tran_end != null && !p.fixed ? '-' : qv !== undefined ? fmtQ(qv, p.unit, c.ac) : state[ci].k == null ? fmtV(p.solved, unitOf(p.symbol), c.ac) : '-'; }); });
+          tr.querySelector('.n').textContent = c.tran_end != null && !p.fixed ? '-' : qv !== undefined ? shownQ(c, qv, p) : state[ci].k == null ? fmtV(p.solved, unitOf(p.symbol), c.ac) : '-'; }); });
       F.circuits.forEach((c, ci) => { const R = scen(ci), el = panel.querySelector('[data-k="askd' + ci + '"]'); if (!el) return;
-        el.innerHTML = '묻는 값: ' + c.asked.map(a => { const qv = qOf(R, a); return symHTML(a.symbol) + ' = ' + (qv !== undefined ? fmtQ(qv, a.unit, c.ac) : /\//.test(a.symbol) ? ratio(a.value) : fmtV(a.value, unitOf(a.symbol), c.ac)); }).join(', '); });
+        el.innerHTML = '묻는 값: ' + c.asked.map(a => { const qv = qOf(R, a); return symHTML(a.symbol) + ' = ' + (qv !== undefined ? shownQ(c, qv, a) : /\//.test(a.symbol) ? ratio(a.value) : fmtV(a.value, unitOf(a.symbol), c.ac)); }).join(', '); });
       F.circuits.forEach((c, ci) => { if (!planned(c)) return; const R = scen(ci), st = state[ci];
         c.knobs.forEach((k, ki) => { const el = panel.querySelector('[data-rg="' + ci + '_' + ki + '"]'); if (!el) return; const lb = k.regions[st.k === ki ? Math.round(st.s) : k.mid]; el.innerHTML = lb ? '<span class="rg">' + MT.html(lb) + '</span>' : ''; });
         c.plan.plots.forEach((p, pi) => { const sv = panel.querySelector('[data-plot="' + ci + '_' + pi + '"]'), at = st.k === p.k ? st.s : st.k == null ? c.knobs[p.k].mid : null; if (sv) drawPlot(sv, c, p, at);
@@ -386,7 +394,11 @@ D.figs.forEach(F => {
     const qnum = (c, x, u) => { const z = cz(x); return !z ? null : c.ac && u !== '\u00b0' && u !== 'dB' ? cabs(z) : z.re; };
     const short = (v, u) => u ? eng(v, u) : String(+v.toPrecision(3));
     // a current below the circuit's own floor reads as none, as on the wires (a cut-off transistor leaks 2e-11 A in the simulator)
-    const planQ = (c, R, a) => { const x = qOf(R, a), z = cz(x); return a.unit === 'A' && z && cabs(z) < (c.i_floor || 1e-12) ? '0 A' : fmtQ(x, a.unit, c.ac); };
+    // (2026-12-01) also a voltage a millionth of the circuit's largest (the bulb behind two open switches read 250 nV), and for
+    // the values the book asks for as well as the plan's
+    const shownQ = (c, x, a) => { const z = cz(x), X = C2[F.circuits.indexOf(c)]; if (!z) return fmtQ(x, a.unit, c.ac);
+      if (a.unit === 'A' && cabs(z) < (c.i_floor || 1e-12)) return '0\u00a0A'; if (a.unit === 'V' && X && cabs(z) < 1e-6 * X.vAll) return '0\u00a0V'; return fmtQ(x, a.unit, c.ac); };
+    const planQ = (c, R, a) => shownQ(c, qOf(R, a), a);
     function drawPlot(svg, c, p, at){ const k = c.knobs[p.k], W = 288, H = 150, L = 50, Rm = 12, T = 8, B = 22, xf = v => k.log ? Math.log10(v) : v;
       const ser = p.y.map(y => k.runs.map(r => r.extreme ? null : qnum(c, r.q[y.qi], y.unit))), all = ser.flat().filter(v => v != null);
       svg.innerHTML = ''; if (!all.length) return;
@@ -402,9 +414,13 @@ D.figs.forEach(F => {
         ser.forEach((ys, i) => { const a = ys[i0], b = ys[i0 + 1], yv = tt < 1e-6 || b == null ? a : a == null ? b : a + (b - a) * tt; if (yv != null) S_('circle', {cx: xm, cy: Y(yv), r: 3.6, style: 'fill:' + PLOTC[i % 3] + ';stroke:var(--panel)', 'stroke-width': 1.4}, svg); }); } }
     // the values the book asks for stay on the figure, beside their node or part
     function pinned(){ gP.innerHTML = '';
-      C2.forEach((X, ci) => { const c = X.c, R = scen(ci), base = state[ci].k == null;
+      C2.forEach((X, ci) => { const c = X.c, R = scen(ci), base = state[ci].k == null && !state[ci].ch;
+        if (state[ci].ch) c.choices.forEach((ch, k) => { const j = state[ci].ch[k]; if (j === ch.drawn) return;
+          ch.elements.forEach(nm => { const el = c.elements.find(e => e.name.toLowerCase() === nm.toLowerCase()); if (!el) return; const ps = el.pins.filter(Boolean); let x, y;
+            if (ps.length >= 2) { x = (ps[0][0] + ps[1][0]) / 2 - haloW * 2; y = Math.min(ps[0][1], ps[1][1]) - haloW * 3; } else if (el.box) { x = (el.box[0] + el.box[2]) / 2; y = el.box[1] - haloW; } else if (ps.length) { x = ps[0][0]; y = ps[0][1] - haloW * 3; } else return;
+            chip(gP, x, y, null, ch.names[j]); }); });
         (c.asked || []).forEach(a => { if (!a.target) return; const [kind, name, pin] = a.target; let x, y, val; const qv = qOf(R, a);
-          if (qv !== undefined) val = fmtQ(qv, a.unit, c.ac);
+          if (qv !== undefined) val = shownQ(c, qv, a);
           else if (/\//.test(a.symbol)) { if (!base) return; val = ratio(a.value); }
           if (kind === 'node') { const p = X.nodePos[name]; if (!p) return; x = p[0] + haloW * .8; y = p[1] - haloW * 1.6; if (val == null) val = vText(ci, name); }
           else { const el = c.elements.find(e => e.name.toLowerCase() === name); if (!el) return;
@@ -440,7 +456,10 @@ D.figs.forEach(F => {
       else { const el = X.c.elements.find(e => e.name.toLowerCase() === name); if (el) { if (el.box) S_('rect', {x: el.box[0] - sw * 2, y: el.box[1] - sw * 2, width: el.box[2] - el.box[0] + sw * 4, height: el.box[3] - el.box[1] + sw * 4, rx: sw * 2, fill: 'none', stroke: hl, 'stroke-width': sw * 1.4}, gH);
         el.pins.forEach(q => { if (q) S_('circle', {cx: q[0], cy: q[1], r: sw * 3, fill: 'none', stroke: hl, 'stroke-width': sw * 1.2}, gH); }); } } }
     const knobRow = (ci, k, ki) => '<div class="ctl"><label><span>' + (k.label ? MT.html(k.label) + (k.what === 'frequency' || k.label.replace(/[_{}]/g, '').toLowerCase().includes(k.name.toLowerCase()) ? '' : ' <span class="mut">' + symHTML(k.name) + '</span>') : symHTML(k.name)) + (k.assumed ? ' <span class="mut">(예시 값)</span>' : '') + '</span><b data-v="' + ci + '_' + ki + '"></b></label><input type="range" data-c="' + ci + '" data-k="' + ki + '" min="0" max="1000" step="any" value="' + posOf(k, k.mid) + '">' + (k.regions ? '<div data-rg="' + ci + '_' + ki + '"></div>' : '') + '</div>';
-    const planned = c => !!(c.plan && c.knobs.some(k => k.plan));
+    const planned = c => !!(c.plan && (c.knobs.some(k => k.plan) || (c.choices || []).length));
+    const choiceRows = (ci, c) => !(c.choices || []).length ? '' : c.choices.map((ch, k) => '<div class="ctl"><label><span>' + MT.html(ch.label) + '</span></label><div class="seg" data-ch="' + ci + '_' + k + '">' +
+      ch.names.map((n, j) => '<button data-j="' + j + '"' + (j === ch.drawn ? ' class="on"' : '') + '>' + esc(n) + (j === ch.drawn ? '<span class="asdrawn">그림</span>' : '') + '</button>').join('') + '</div></div>').join('') +
+      '<div data-crg="' + ci + '"></div><div class="mut" style="margin:6px 0 10px">그림에 그려진 상태에서 시작해요. 눌러서 바꿔 보세요.</div>';
     let h = '';
     F.circuits.forEach((c, ci) => {
       h += '<h3>' + richHTML(c.title) + '</h3><div class="mut" style="margin:-4px 0 10px">' + (c.panel ? esc(c.panel) + ', ' : '') + (c.tran_end != null ? '시간에 따라 변하는 회로: 값과 흐름은 <b data-k="tnow' + ci + '">t = ' + eng(c.tran_end, 's') + '</b> 때의 것이에요' : c.dc ? '직류 바이어스와 소신호를 함께 본 회로' : c.ac ? '소신호(교류) 회로' : '직류 회로') + '</div>';
@@ -449,19 +468,22 @@ D.figs.forEach(F => {
       h += '<div class="note" style="margin:0 0 8px" data-k="extreme' + ci + '" hidden>이 값에서는 전류가 현실에서 가능한 범위를 훨씬 넘어요. 접합에 전압을 바로 건 회로라 조금만 바꿔도 크게 변해요.</div>';
       const given = c.given.filter(g => !/^v?pp/i.test(g.name));
       // what the page does not give, said where a student reads the values (2026-11-29): stand-in values and added example sources
-      const sv = given.filter(g => g.assumed && !g.added), ad = given.filter(g => g.added);
+      const heldEl = new Set((c.choices || []).flatMap(ch => ch.elements.map(n => n.toLowerCase())));
+      const sv = given.filter(g => g.assumed && !g.added && !heldEl.has(g.name.toLowerCase())), ad = given.filter(g => g.added);
+      if (Object.keys((c.base && c.base.unbalanced) || {}).length) h += '<div class="note" style="margin:0 0 8px">그림에서 선을 끝까지 따라가지 못한 곳이 있어요. 그 마디의 전류는 그리지 않았어요.</div>';
       // a netlist value as a book prints it: 25.33m of an inductor is 25.33 mH, 1u of a capacitor 1 μF (it was shown as typed in the netlist)
       const SUF = {t: 1e12, g: 1e9, meg: 1e6, k: 1e3, m: 1e-3, u: 1e-6, n: 1e-9, p: 1e-12, f: 1e-15}, UNITOF = {R: 'Ω', C: 'F', L: 'H', V: 'V', I: 'A', G: 'S'};
       const NUMTK = /^[-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?(?:meg|[tgkmunpf])?[a-z]*$/i;
       const bookVal = g => { const tks = g.text.split(/\s+/), dc = /dc\s+(\S+)/i.exec(g.text), tk = dc ? dc[1] : tks.filter(x => NUMTK.test(x)).pop() || tks.slice(-1)[0], m = /^([-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?)(meg|[tgkmunpf])?[a-z]*$/i.exec(tk), u = UNITOF[g.name[0].toUpperCase()];
         return m && u ? eng(parseFloat(m[1]) * (m[2] ? SUF[m[2].toLowerCase()] : 1), u) : esc(tk); };
-      if (sv.length) h += '<div class="note" style="margin:0 0 8px">책에 값이 없어 예시 값으로 계산했어요: ' + sv.map(g => symHTML(g.name) + ' = ' + bookVal(g)).join(', ') + '</div>';
+      if (sv.length) h += '<div class="note" style="margin:0 0 8px">책에 값이 없어 예시 값으로 계산했어요: ' + sv.map(g => symHTML(g.name) + (UNITOF[g.name[0].toUpperCase()] ? ' = ' + bookVal(g) : '')).join(', ') + '</div>';
       if (ad.length) h += '<div class="note" style="margin:0 0 8px">그림에 없는 예시 신호원을 붙여 전류가 흐르게 했어요: ' + ad.map(g => symHTML(g.name)).join(', ') + '</div>';
       h += '<div class="mut dev-only" style="margin-bottom:4px">회로에 넣은 값: ' + given.map(g => symHTML(g.name) + ' ' + esc(g.text) + (g.assumed ? ' (예시 값)' : '')).join(', ') + '</div>';
       if (c.printed.length) { h += '<table data-k="book' + ci + '"><tr><th>값</th><th>책</th><th class="n">다시 계산</th></tr>' + c.printed.map((p, i) => '<tr data-p="' + i + '" style="cursor:pointer"><td>' + symHTML(p.symbol) + '</td><td>' + richHTML(p.printed) + (p.match === true ? ' <span class="badge ok">일치</span>' : p.match === false ? ' <span class="badge bad">다름</span>' : '') + '</td><td class="n"></td></tr>').join('') + '</table>';
         h += '<div class="steps" style="display:flex;gap:4px;align-items:center;margin:10px 0 4px"><span class="mut" style="flex:1;min-width:0" data-pos="' + ci + '">책의 풀이를 한 단계씩 따라가 보세요.</span><button class="btn small" aria-label="이전 단계" data-prev="' + ci + '"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3.5 5.5 8l4.5 4.5"/></svg></button><button class="btn small" aria-label="다음 단계" data-next="' + ci + '"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3.5 10.5 8 6 12.5"/></svg></button></div>'; }
       if (c.asked.length) h += '<div class="mut" data-k="askd' + ci + '">묻는 값: ' + c.asked.map(a => symHTML(a.symbol) + ' = ' + (/\//.test(a.symbol) ? ratio(a.value) : fmtV(a.value, unitOf(a.symbol), c.ac))).join(', ') + '</div>';
-      if (planned(c)) { h += '<div class="plan">' + (c.plan.point ? '<p class="pt">' + richHTML(c.plan.point) + '</p>' : '');
+      if (!planned(c) && (c.choices || []).length) h += '<div class="plan">' + choiceRows(ci, c) + '</div>';
+      if (planned(c)) { h += '<div class="plan">' + (c.plan.point ? '<p class="pt">' + richHTML(c.plan.point) + '</p>' : '') + choiceRows(ci, c);
         c.knobs.forEach((k, ki) => { if (!k.plan) return; h += knobRow(ci, k, ki);
           c.plan.plots.forEach((p, pi) => { if (p.k === ki) h += '<svg class="plot" data-plot="' + ci + '_' + pi + '" viewBox="0 0 288 150" role="img" aria-label="' + esc(p.title || '값이 변하는 곡선') + '"></svg><div class="pv" data-pv="' + ci + '_' + pi + '"></div>'; }); });
         if (c.plan.watch.length) h += '<div class="mut" data-k="watch' + ci + '" style="margin-top:6px"></div>';
@@ -495,6 +517,11 @@ D.figs.forEach(F => {
       const atBook = Math.abs(+s.value - posOf(k, k.mid)) < (k.fine ? 12 : .5); if (atBook) home(s);
       state.forEach((_, i) => state[i] = {k: null, s: null, t: state[i].t}); state[ci] = atBook ? {k: null, s: null, t: state[ci].t} : {k: ki, s: idxOf(k, +s.value), t: state[ci].t}; paint(); });
     const rs = panel.querySelector('[data-k="reset"]'); if (rs) rs.onclick = () => { panel.querySelectorAll('input[type=range][data-k]').forEach(home); state.forEach((_, i) => state[i] = {k: null, s: null, t: state[i].t}); paint(); };
+    // (2026-12-01) throwing a switch: the sliders go back to the book's values; all switches as drawn is the book's own state
+    panel.querySelectorAll('[data-ch] button').forEach(b => b.onclick = () => { const [ci, k] = b.parentNode.dataset.ch.split('_').map(Number), c = F.circuits[ci];
+      const cur = (state[ci].ch || drawnOf(c)).slice(); cur[k] = +b.dataset.j; const same = cur.every((v, i) => v === c.choices[i].drawn);
+      panel.querySelectorAll('input[type=range][data-k]').forEach(o => { const kk = F.circuits[+o.dataset.c].knobs[+o.dataset.k]; o.value = posOf(kk, kk.mid); });
+      state.forEach((_, i) => state[i] = {k: null, s: null, t: state[i].t}); state[ci] = {k: null, s: null, t: state[ci].t, ch: same ? null : cur}; paint(); });
     // (2026-12-01) the time slider of a transient, and playing it from the start
     const showT = ci => { const c = F.circuits[ci], n = c.times.length, tx = 't = ' + eng(c.times[0] + (c.times[n - 1] - c.times[0]) * state[ci].t / ((n - 1) || 1), 's'); const a = panel.querySelector('[data-tv="' + ci + '"]'), b = panel.querySelector('[data-k="tnow' + ci + '"]'); if (a) a.textContent = tx; if (b) b.textContent = tx; };
     const playing = {};

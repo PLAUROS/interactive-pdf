@@ -225,6 +225,7 @@ Write the circuit in SPICE, so that a circuit simulator (ngspice) can compute it
    "pins": {"Q1": [[412, 230], [350, 300], [412, 370]], "RC": [[412, 90], [412, 180]], "VCC": [[412, 40], null]},
    "assumed": [{"element": "RC", "why": "printed only as R_C"}],
    "added": [{"element": "VTEST", "why": "example input across B and E to show the model's currents"}],
+   "choices": [{"id": "A", "label_ko": "스위치 A", "drawn": 0, "positions": [{"name_ko": "열림", "set": {"RA": "1G"}}, {"name_ko": "닫힘", "set": {"RA": "0.01"}}]}],
    "analysis": "op",
    "temp": null,
    "printed_answers": [{"symbol": "I_C", "value": "2.3 mA", "expr": "-i(VCC)", "approx": false}],
@@ -245,6 +246,7 @@ Rules:
 - "approx": true when the page reached the value through rounded intermediate values (for example it rounds 0.0108 to 0.011 before multiplying) or marks it with ≃.
 - "printed_answers": the values the page states for quantities of this circuit, copied as printed; [] if none. "asked": what the figure or the page asks for or names. With a "tran" analysis, a value at one instant also carries "at": that time in seconds (0.3 for v_o(0.3+), 0 for i(0+)); it is read just after that instant.
 - A circuit or a device model drawn with no source (open terminals, a small-signal model to be driven, a network whose input is only named): compute it the way the page or a textbook would to find its gain or impedance. Add an example source across the input the page names (v_be between B and E, v_i at the input terminals), and a load only if the page measures the output into one; list every added element in "added" with why, give it no box ("parts": null), and keep it out of "printed_answers". Then the drawn currents can flow. Leave out only a block diagram or a sketch with nothing electrical to compute, and say so in "not_computed". For a logic circuit set "kind": "logic", "circuits": [], and list each drawn gate or block the program boxed in "logic_parts": [{"tag": "P6", "type": "and, or, not, nand, nor, xor, xnor, buffer, flipflop, mux or block"}] (a gate or block split over several boxes: "tag": ["P5", "P6"]).
+- "choices": only for what the figure itself draws as a switch (a switch symbol with a blade, open or closed or thrown to one side; a box the page calls a switch) and a student would want to throw. It never changes how a part is modelled: a transistor drawn as a transistor is written as a transistor with its model, as without this rule, and gets no choice. Write a drawn switch as a resistor whose name starts with R (RSW1: 0.01 ohm closed, 1G open; a changeover switch as two resistors, one per contact); a name starting with S is a controlled switch in SPICE and needs four nodes and a model. A switch you write as a real controlled switch (S with its model and a control source, as for a box driven by a logic input) may stay so: then the choice sets the control source (0 or the logic-high voltage). Each position sets the value of those elements; "name_ko" is at most 8 characters (열림, 닫힘, 0, 1, 왼쪽); "drawn" is the number of the position the figure shows, counted from 0. Write the netlist in the drawn position even when no current then flows: a switch drawn open is open (do not close it to make the bulb light; the student closes it). [] when the figure has none; a switch that acts at one moment (t = 0) belongs to a "tran" analysis and is not a choice. List the switch's resistor in "assumed" with its position.
 - Copy values as printed; do not compute answers.'''
 
 
@@ -282,6 +284,9 @@ def check_notes(circuits, not_computed):
         nb = [n for n in nb if n.lower() not in added]
     if nb:
         out.append('- Parts with no box of their own are marked at their nodes with a small square (a supply written only as "+10 V" at a wire end, a part the program did not box): ' + ', '.join(nb))
+    ch = ['%s (%s: drawn as "%s")' % (', '.join(c_['elements']), c_['label'], c_['names'][c_['drawn']]) for c in circuits for c_ in __import__('circuit_plan').prepare_choices(c)[0]]
+    if ch:                                                                      # (2026-12-01) the positions of switches: the reading must be in the drawn one
+        out.append('- Switches and logic inputs the student can throw on the page. Each is read in the position the figure draws (a switch as a resistor: 1G open, 0.01 ohm closed), so such a resistor is not a wrong part. But a position that differs from the drawing (a switch drawn open and read closed, or the other way) is an error: ' + '; '.join(ch))
     if not_computed:
         out.append('- Panels or parts left out on purpose, with the reason the reader gave: "%s". Judge whether the reason is true. A panel left out for a true reason is not an error; when the reason is false, the verdict is "wrong".' % not_computed)
     return '\n'.join(out) or '- none'
@@ -664,6 +669,91 @@ Answer with JSON only:
 {"not_wire": [<numbers>], "unsure": [<numbers>], "note": "<one short line>"}"""
 
 
+def mend_wires(R, R0, drop, back, circuits, count=None):
+    """(2026-12-01) Wire that the stroke choice took out and no pin sits on (pinned_strokes puts back only the strokes under a pin).
+    A wire that carries an arrowhead was taken for the arrow; the figure then opened with a branch missing between two parts.
+    Nothing here knows what an arrow is. It measures what the drawing cannot carry:
+      - pins the reading placed that land on no wire of their node, and
+      - in how many pieces each node is drawn (the hidden links circuit_flow.flows has to add to make a node one conductor).
+    Each stroke that was taken out is put back by itself and the two are counted again; a stroke stays only if a pin gets its wire
+    back or two pieces of a node become one, and no net ends up on two nodes. A capacitor plate, an arrowhead bar, a ground
+    symbol's bar or a part's outline changes neither count and stays out (a first version measured how far apart the pieces lay,
+    and put back ground bars because they brought two ground symbols nearer: 21 strokes over the 56 figures of the full run). R: the reading without the dropped strokes (pinned ones
+    already put back or not: `back` lists them and is applied here); R0: the reading before the choice. The node tables of
+    `circuits` are extended for a stroke that joins pieces of one node. Returns (R with `back` and the mended strokes, mended ids)."""
+    import copy
+    import circuit_cv as CC, circuit_flow as FL
+    t = R0.get('stroke') or 2
+    okxy = lambda xy: isinstance(xy, (list, tuple)) and len(xy) == 2 and all(isinstance(v, (int, float)) for v in xy)
+
+    def adopt(Rn, ids, cs):
+        """a stroke put back as a net of its own: when the nets it touches that a circuit knows are all one node of that circuit, it is
+        that node's too. Touching is measured on the picture (an end of one within the joining tolerance of the other), not taken
+        from the tracing's links: a stroke that met its neighbours at a junction dot has no link there, and one that touches a
+        stroke no node table names (a plate put back for its pin) is not held back by it."""
+        import wire_split as WS
+        key = lambda q: tuple(round(float(v), 1) for v in q); at = {key(s_['p']): s_ for s_ in Rn['segs']}; old = {s_['id']: s_ for s_ in R0['segs']}
+        tol = 2 * t + 2
+        near = lambda p_, q_: min(WS.seg_dist(p_[0], p_[1], q_), WS.seg_dist(p_[2], p_[3], q_), WS.seg_dist(q_[0], q_[1], p_), WS.seg_dist(q_[2], q_[3], p_)) <= tol
+        for i in ids:
+            me = at.get(key(old[i]['p'])) if i in old else None
+            if me is None:
+                continue
+            nb = {s_['net'] for s_ in Rn['segs'] if s_['net'] != me['net'] and near(me['p'], s_['p'])}
+            for c in cs:
+                nm = node_of(c)
+                if me['net'] in nm:
+                    continue
+                nodes = {nm[n] for n in nb if n in nm}
+                if len(nodes) == 1:
+                    tbl = c.setdefault('nodes', {}); nd = next((k for k in tbl if str(k).lower() == next(iter(nodes))), None)
+                    if nd is not None:
+                        tbl[nd] = (tbl[nd] if isinstance(tbl[nd], list) else [tbl[nd]]) + [me['net']]
+
+    def state(ids):
+        Rn = CC.put_back(R, R0, ids) if ids else R; cs = copy.deepcopy(circuits); adopt(Rn, ids, cs)
+        try:
+            R2, _ = apply_pins(Rn, cs)
+        except Exception:
+            return None
+        gone = 0; gap = 0
+        for c in cs:
+            nm = node_of(c); seen = {}
+            for node, nets in (c.get('nodes') or {}).items():
+                for n in nets if isinstance(nets, list) else [nets]:
+                    if seen.setdefault(str(n), str(node).lower()) != str(node).lower():
+                        return None                                              # one net on two nodes: the stroke shorted them
+            places = FL.element_places(R2, c); P = {str(k).lower(): v for k, v in (c.get('pins') or {}).items()} if isinstance(c.get('pins'), dict) else {}
+            for name, pl in places.items():
+                pos = P.get(name) if isinstance(P.get(name), list) else []
+                gone += sum(1 for i, q in enumerate(pl['pins']) if q is None and i < len(pos) and okxy(pos[i]))
+            G = FL.wire_graph(R2, nm, places); links = {}; FL.flows(G, {}, None, links)
+            for nd, ls in links.items():
+                gap += len(ls)
+        return gone, gap
+    have = list(back); best = state(have); mended = []
+    if count is not None:
+        count.append(best)                                                       # for the record and the free evaluation: (pins without wire, hidden links)
+    if best is None:
+        return (CC.put_back(R, R0, have) if have else R), []
+    left = [int(i) for i in drop if int(i) not in set(have)]
+    while left:
+        trials = [(state(have + [i]), i) for i in left]
+        better = [(sc, i) for sc, i in trials if sc is not None and (sc[0] < best[0] or (sc[0] == best[0] and sc[1] < best[1]))]
+        if not better:
+            break
+        sc, i = min(better, key=lambda x: x[0]); best = sc; have.append(i); mended.append(i); left.remove(i)
+    # a pinned stroke that a mended wire has made needless goes out again: a pin beside a plate and a wire end picked the plate, and
+    # with the wire back the plate carries nothing. Only when something was mended, so a run with nothing to mend is as it was.
+    for i in [x for x in back if mended]:
+        rest = [x for x in have if x != i]; sc = state(rest)
+        if sc is not None and sc <= best:
+            have = rest; best = sc
+    Rn = CC.put_back(R, R0, have) if have else R
+    adopt(Rn, have, circuits)
+    return Rn, mended
+
+
 def stroke_call(key, shown, R, out, name):
     """(2026-11-30, a trial, off unless asked) the model says which traced strokes are not wire, from the numbered strokes"""
     import circuit_cv as CC, cvkit as K, pipeline2 as P2
@@ -747,7 +837,10 @@ def run_figure(key, pdf, page_no, rect, out, name, tell=lambda step, **info: Non
     if circuits and srec and srec['drop']:                                       # (2026-12-01) a pin sits on wire: a stroke the choice took
         back = pinned_strokes(R0, srec['drop'], circuits)                        # out that a part's pin sits on is put back (the short lead
         if back:                                                                 # from a battery to its ground symbol was taken for part of
-            R = CC.put_back(R, R0, back); srec['put_back'] = back                # the symbol, and the check failed: 99b40a4e2a16)
+            srec['put_back'] = back                                              # the symbol, and the check failed: 99b40a4e2a16)
+        R, more = mend_wires(R, R0, srec['drop'], back, circuits)               # and wire no pin sits on, found by what the drawing cannot carry
+        if more:
+            srec['mended'] = more; srec['put_back'] = [i for i in back if i in set(R.get('put_back') or [])]   # a pinned stroke the mended wire made needless is out again
     if circuits:
         R, rep = apply_pins(R, circuits)
         rec['reading'] = {k: R[k] for k in ('segs', 'nets', 'parts', 'dots', 'circles', 'stroke', 'W', 'H')}   # with what was put back or cut
@@ -794,6 +887,9 @@ def run_figure(key, pdf, page_no, rect, out, name, tell=lambda step, **info: Non
         except Exception as ex:
             rec['plan'] = {'error': repr(ex)[:200], 'usd': 0.0, 'seconds': 0.0, 'attached': 0}
     item = view_item(R, gc, [g[1] for g in good], None, rect, page, CRT.src_name(pdf), A.get('title_ko') or '회로', checked)
+    if any(c.get('choices') or c.get('choices_report') for c in item['circuits']):  # (2026-12-01) the positions of switches the checks kept
+        rec['choices'] = [{'title': c['title'], 'kept': ['%s: %s (drawn: %s)' % (ch['label'], ' / '.join(ch['names']), ch['names'][ch['drawn']]) for ch in c.get('choices') or []],
+                           'left_out': c.get('choices_report') or []} for c in item['circuits']]
     if rec.get('plan') is not None:                                              # what the measurements kept of each plan
         rec['plan']['kept'] = [{'title': c['title'], 'controls': [k.get('label') or k['name'] for k in c['knobs'] if k.get('plan')],
                                 'curves': len((c.get('plan') or {}).get('plots') or []), 'regions': (c.get('plan') or {}).get('regions') or [],

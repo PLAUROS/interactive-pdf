@@ -450,7 +450,7 @@ def run_job(J, key):
                 set_step(J, 'view', 'done', lines=['결과 화면을 만들었습니다: 입력을 누르면 원래 그림의 선이 1(빨강)과 0(파랑)으로 칠해지고, 순차회로는 클록을 한 번씩 넣어 볼 수 있습니다. ' + out['reason']])
             elif out['opened']:
                 io.open(os.path.join(d, 'view.html'), 'w', encoding='utf-8').write(out['html'])
-                J['outcome'] = {'opened': True, 'kind': 'circuit', 'tracer': '회로 읽기(SPICE)', 'menus': ['전류 흐름', '그림 위 전압·전류', '책의 답 따라가기'] + (['값 움직여 보기'] if pk.get('any') else []), 'route': 'circuit'}
+                J['outcome'] = {'opened': True, 'kind': 'circuit', 'tracer': '회로 읽기(SPICE)', 'menus': ['전류 흐름', '그림 위 전압·전류', '책의 답 따라가기'] + (['값 움직여 보기'] if pk.get('any') else []) + (['스위치 여닫기'] if any(x.get('kept') for x in (out['record'].get('choices') or [])) else []), 'route': 'circuit'}
                 set_step(J, 'view', 'done', lines=['결과 화면을 만들었습니다: 원래 그림 위에서 전류가 선을 따라 흐르고, 노드 전압과 소자 전류가 그림 위에 붙으며, 책의 답을 순서대로 짚어 볼 수 있습니다. ' + out['reason']] + (pk.get('lines') or []),
                          **({'usd': pk['usd'], 'seconds': pk['seconds']} if pk else {}))
             else:

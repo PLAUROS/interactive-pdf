@@ -283,9 +283,23 @@ def circuit_view(R, circ, measured, steps=None):
     if tr_ and len(tr_) > 2 and S.num(tr_[2]):
         frames = solve(circ.get('netlist') or '', [()], None, series=80)[0]    # 81 instants (41 until 2026-12-01); the page joins neighbours
         times = [k * S.num(tr_[2]) / 80 for k in range(len(frames))] if frames else None
+    # (2026-12-01) the positions of the figure's switches (circuit_plan.prepare_choices), every combination computed: the page
+    # shows the drawn position first and lets each switch be thrown. A circuit over time keeps its time slider only.
+    choices, crep = CP.prepare_choices(circ); combos = dccombos = None
+    if choices and frames:
+        crep.append('a circuit over time has its time slider only'); choices = []
+    if choices:
+        netc = circ.get('explore_netlist') or circ.get('netlist') or ''
+        sc = [tuple((el, v) for ch, k in zip(choices, t) for el, v in ch['sets'][k].items()) for t in CP.combos(choices)]
+        combos = solve(netc, sc)[0]
+        if not all(any(v is not None for v in (r_.get('v') or {}).values()) for r_ in combos):
+            crep.append('not every combination of positions could be solved'); choices = []; combos = None
+        elif biased:
+            dccombos = solve(netc, sc, 'op')[0]
+    held = {el.lower() for ch in choices for el in ch['elements']}
     els = S.parse(circ.get('explore_netlist') or circ.get('netlist') or '') if not frames else []
     knobs = [e for e in els if e['value'] and e['letter'] in 'RCLVI' and not (e['letter'] in 'VI' and ac and 'ac' in e['rest'].lower())
-             and not (e['letter'] == 'V' and e['value'] == 0)]
+             and not (e['letter'] == 'V' and e['value'] == 0) and e['name'].lower() not in held]
     assumed = {str(a.get('element')).lower() for a in circ.get('assumed') or [] if isinstance(a, dict)}
     kn = []
     big0 = max([abs(complex(*x)) for P in base[0]['pins'].values() for x in P if x] + [0.0])
@@ -324,12 +338,14 @@ def circuit_view(R, circ, measured, steps=None):
             c['mid'] = c['values'].index(book) if book is not None else None
             if biased and c['what'] != 'frequency':
                 dcruns_of[c['id']] = solve(net2, [((c['element'], v),) for v in c['values']], 'op')[0]
-        kn, planview = CP.finish(P, Q, ac, runs_of, dcruns_of, assumed)
+        kn, planview = CP.finish(P, Q, ac, runs_of, dcruns_of, assumed, extra=combos or ())
+    elif P and choices:                                                          # no slider, but positions to throw: the plan's regions and values still apply
+        kn, planview = CP.finish(P, Q, ac, {}, None, assumed, extra=combos or ())
     elif P:
         planview = {'point': P['point'], 'plots': [], 'watch': [], 'regions': [], 'report': P['report'] + (['a circuit over time has its time slider only'] if frames and P['controls'] else [])}
     if kn:                                                                       # the plan gave working controls: the page uses those
         knobs = []
-    elif planview is not None and P['controls']:
+    elif planview is not None and P['controls'] and not frames:
         planview['report'].append('no control of the plan could be used: the sliders are the general ones')
     if knobs:
         # (2026-12-01) the general sliders: each value from a quarter to four times the book's, 17 states evenly spaced on a
@@ -372,7 +388,9 @@ def circuit_view(R, circ, measured, steps=None):
             'tran_end': (S.num(tran[2]) if tran and len(tran) > 2 else None), 'frames': frames, 'times': times, 'fine': True,   # fine: states close enough to be joined (2026-12-01)
             'i_floor': current_floor(circ.get('netlist')),
             'elements': list(places.values()), 'knobs': kn, 'printed': printed, 'asked': asked, 'given': given, 'netlist': circ.get('netlist'),
-            'explore': bool(circ.get('explore_netlist')), 'ok': ok, 'plan': planview}
+            'explore': bool(circ.get('explore_netlist')), 'ok': ok, 'plan': planview,
+            'choices': [{'id': ch['id'], 'label': ch['label'], 'drawn': ch['drawn'], 'names': ch['names'], 'elements': ch['elements']} for ch in choices],
+            'combos': combos, 'dccombos': dccombos, 'choices_report': crep}
 
 
 def degrees(expr, z):

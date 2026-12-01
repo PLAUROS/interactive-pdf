@@ -22,6 +22,7 @@ N_LIN = 32                    # steps of a linear range, before the bends are fi
 PER_DECADE = 12               # steps per decade of a logarithmic range, before the bends are filled in
 MAX_STEPS = 129               # a control's steps at most, the filled-in ones included
 MAX_CONTROLS, MAX_Y = 4, 3
+MAX_CHOICES, MAX_COMBOS = 4, 16      # switches (or two-level inputs) of one circuit, and their positions taken together
 EXPR_OK = re.compile(r'^[A-Za-z0-9_@\[\]().,+\-*/ #]{1,80}$')
 WHEN = re.compile(r'^\s*(.+?)\s*(<=|>=|<|>)\s*' + S.NUMRE + r'\s*([a-zA-Zµμ]*)\s*$')
 
@@ -188,6 +189,74 @@ def prepare(circ, ana):
             'exprs': exprs, 'report': rep}
 
 
+def prepare_choices(circ):
+    """(2026-12-01) A figure draws a switch in one position; until now the reading had no place for that, so the model wrote the
+    switch as a resistor in the position it chose (closed, so that current flows) and the page showed a current through switches
+    drawn open. The reading now says it: circ['choices'] =
+        [{"id": "A", "label_ko": "스위치 A", "drawn": 0,
+          "positions": [{"name_ko": "열림", "set": {"RA": "1G"}}, {"name_ko": "닫힘", "set": {"RA": "0.01"}}]}]
+    A position sets the value of one or more elements (a changeover switch sets two; a logic input sets its source to 0 or 5 V);
+    "drawn" is the position the figure shows, and the netlist is written in it. Nothing here knows what a switch is: this checks
+    the list against the netlist. Returns (choices, report); a choice is {'id', 'label', 'drawn', 'names', 'sets': [{element:
+    value}], 'elements'}. A choice is left out when an element does not exist or has no value, a value is not a number, the
+    positions do not set the same elements, an element is in two choices, or the netlist is not in the drawn position."""
+    raw = circ.get('choices'); rep = []; out = []
+    if not isinstance(raw, list):
+        return [], []
+    base = {e['name'].lower(): e for e in S.parse(circ.get('netlist') or '')}
+    more = {e['name'].lower(): e for e in S.parse(circ.get('explore_netlist') or '')} if circ.get('explore_netlist') else base
+    taken = set()
+    if len(raw) > MAX_CHOICES:
+        rep.append('more than %d choices: the rest left out' % MAX_CHOICES)
+    for c in raw[:MAX_CHOICES]:
+        if not isinstance(c, dict):
+            continue
+        cid = str(c.get('id') or 'c%d' % len(out)); pos = []; why = None
+        for q in c.get('positions') if isinstance(c.get('positions'), list) else []:
+            st = q.get('set') if isinstance(q, dict) else None
+            if not isinstance(st, dict) or not st:
+                why = 'a position sets nothing'; break
+            vals = {}
+            for el, v in st.items():
+                e = base.get(str(el).lower()); x = _num(v)
+                if e is None or e['value'] is None or e['letter'] not in 'RCLVI' or str(el).lower() not in more:
+                    why = '%r is not an element with a value to change' % (el,); break
+                if x is None:
+                    why = 'the value of %s is not a number (%r)' % (el, v); break
+                vals[e['name']] = x
+            if why:
+                break
+            pos.append({'name': str(q.get('name_ko') or '')[:16] or str(len(pos) + 1), 'set': vals})
+        d = c.get('drawn')
+        if not why and not 2 <= len(pos) <= 4:
+            why = 'it needs 2 to 4 positions (it has %d)' % len(pos)
+        if not why and any(set(q['set']) != set(pos[0]['set']) for q in pos):
+            why = 'its positions do not set the same elements'
+        if not why and any(el.lower() in taken for el in pos[0]['set']):
+            why = 'an element is in two choices'
+        if not why and (isinstance(d, bool) or not isinstance(d, int) or not 0 <= d < len(pos)):
+            why = 'no drawn position (%r)' % (d,)
+        if not why:
+            off = [el for el, x in pos[d]['set'].items() if abs(base[el.lower()]['value'] - x) > 1e-6 * max(abs(x), abs(base[el.lower()]['value']), 1e-30)]
+            if off:
+                why = 'the netlist is not written in the drawn position (%s)' % ', '.join(off)
+        if why:
+            rep.append('choice %s: %s' % (cid, why)); continue
+        taken |= {el.lower() for el in pos[0]['set']}
+        out.append({'id': cid, 'label': str(c.get('label_ko') or cid)[:24], 'drawn': d, 'names': [q['name'] for q in pos], 'sets': [q['set'] for q in pos], 'elements': sorted(pos[0]['set'])})
+    while out and math.prod(len(c['names']) for c in out) > MAX_COMBOS:
+        rep.append('choice %s: left out, more than %d positions together' % (out[-1]['id'], MAX_COMBOS)); out.pop()
+    return out, rep
+
+
+def combos(choices):
+    """every way to set the choices: tuples of position numbers, the first choice slowest; the page finds a tuple's place the same way"""
+    out = [()]
+    for c in choices:
+        out = [t + (k,) for t in out for k in range(len(c['names']))]
+    return out
+
+
 def unit_for(expr, symbol):
     """the unit a value is shown with: from its expression (circuit_spice.unit_of); a symbol written as a ratio (v_o/v_i) measured
     as a plain voltage or current is a ratio to the 1 V or 1 A input, as the page already treats the values a book asks for"""
@@ -212,9 +281,11 @@ def _moves(ys, floor=0.0):
     return span > max(0.01 * max(abs(max(ys)), abs(min(ys))), floor)
 
 
-def finish(P, Q, ac, runs_of, biased_runs=None, assumed=()):
+def finish(P, Q, ac, runs_of, biased_runs=None, assumed=(), extra=()):
     """the plan against the results. runs_of: {control id: [state per step]} (a state as circuit_flow.solve gives it: 'v', 'pins',
-    'q', 'flow'); Q: the expressions behind state['q']. Returns (knobs for the page, plan for the page)."""
+    'q', 'flow'); Q: the expressions behind state['q']. Returns (knobs for the page, plan for the page). extra (2026-12-01): more states
+    the page can show (the positions of the switches taken together); they count when a region is judged, and the plan carries the
+    region of each as 'extra_regions'."""
     rep = list(P['report']); qi = {e: k for k, e in enumerate(Q)}; knobs = []; index = {}
     unit = {e: S.unit_of(e) for e in Q}
     val = lambda st, e: _mag((st.get('q') or [None] * len(Q))[qi[e]], ac, unit[e]) if e in qi else None
@@ -257,7 +328,7 @@ def finish(P, Q, ac, runs_of, biased_runs=None, assumed=()):
         return True
     regions = []
     for r in P['regions']:
-        truth = [holds(r, st) for k in knobs for st in k['runs']]
+        truth = [holds(r, st) for k in knobs for st in k['runs']] + [holds(r, st) for st in extra]
         if truth and any(truth) and not all(truth):
             regions.append(r)
         else:
@@ -280,7 +351,8 @@ def finish(P, Q, ac, runs_of, biased_runs=None, assumed=()):
         if ys:
             plots.append({'k': index[p['control']], 'title': p['title'], 'y': ys})
     watch = [{'symbol': w['symbol'], 'qi': qi[w['expr']], 'unit': unit_for(w['expr'], w['symbol']), 'target': None} for w in P['watch'] if w['expr'] in qi]
-    return knobs, {'point': P['point'], 'plots': plots, 'watch': watch, 'regions': [r['label'] for r in regions], 'report': rep}
+    return knobs, {'point': P['point'], 'plots': plots, 'watch': watch, 'regions': [r['label'] for r in regions], 'report': rep,
+                   'extra_regions': [next((r['label'] for r in regions if holds(r, st)), None) for st in extra] if regions and extra else None}
 
 
 # ---------------------------------------------------------------------------------------------------------------- the plan call
@@ -305,6 +377,7 @@ Rules:
 - Expressions are ngspice expressions over this circuit's own node and element names: v(n5), v(n2,n3), i(VNAME) for the current through a voltage source, @R1[i], @Q1[ic], @M1[id], vdb(n5), ph(v(n5)), and ratios such as v(n2)/v(n3). In an AC circuit a plain v(...) or i(...) is shown as the size of the signal; ph() is measured and compared in degrees and vdb() in dB, so write no unit in a symbol. When an explore netlist is given, an expression must work in both netlists: they share node names and source names, so prefer node voltages and source currents to a device's own quantities.
 - "watch": up to 4 values to keep in view. "plots": at most one curve set per control, with 1 to 3 values on y that share a unit.
 - "regions": named operating states the student should recognise (cut-off, active, saturation; below or above a corner frequency), each with a condition "expr < number" or "expr > number" on measured values, several joined by " and ". Numbers are plain or with SPICE suffixes (10u, 4.7k). Region labels are short (about 10 characters, no explanation in brackets). Leave "regions" empty when the circuit has no such states.
+- A circuit that lists switches or inputs the student can throw needs no slider on them: the page shows every combination of their positions. Give it "regions" that name what those combinations do (the bulb is on, the output is 0) and a "watch" value that shows it; "controls" may be [].
 - Korean for point_ko, label_ko, title_ko and region labels; symbols as the figure writes them (V_C, v_o/v_i).
 
 The circuits:
@@ -319,7 +392,8 @@ def describe(circuits):
         out.append('Circuit %d%s: %s\nanalysis: %s\nnetlist:\n%s%s%s' % (
             i, ' (panel %s)' % c['panel'] if c.get('panel') else '', c.get('title_ko') or '', c.get('analysis') or 'op', '\n'.join(S.lines_of(c.get('netlist'))),
             '\nexplore netlist (the sliders run on this one):\n' + '\n'.join(S.lines_of(c['explore_netlist'])) if c.get('explore_netlist') else '',
-            '\nvalues the figure asks for or prints: ' + asked if asked else ''))
+            '\nvalues the figure asks for or prints: ' + asked if asked else '') +
+            ''.join('\nswitch or input the student can throw: %s (%s), positions %s, drawn: %s' % (ch['label'], ', '.join(ch['elements']), ' / '.join(ch['names']), ch['names'][ch['drawn']]) for ch in prepare_choices(c)[0]))
     return '\n\n'.join(out)
 
 
