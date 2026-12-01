@@ -21,7 +21,7 @@ text.lbl .mi{font-family:var(--math);font-style:italic;font-weight:500;font-size
 .plot{display:block;width:100%;height:auto;margin:10px 0 4px;overflow:visible}.plot .ax{stroke:var(--sep-strong);stroke-width:1}
 .plot text{font-family:var(--font);font-size:11.5px;fill:var(--label-2);font-variant-numeric:tabular-nums}.plot .mk{stroke:var(--label-3);stroke-width:1;stroke-dasharray:2 3}
 .plot polyline{fill:none;stroke-width:1.8;stroke-linejoin:round;stroke-linecap:round}
-.pv{font-size:var(--t-cap);color:var(--label-2);line-height:1.6}.pv i{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:5px}
+.pv{font-size:var(--t-cap);color:var(--label-2);line-height:1.6}.pv i.dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:5px}
 .rg{display:inline-flex;height:18px;align-items:center;padding:0 8px;border-radius:9px;background:var(--accent-wash);color:var(--accent-text);font-size:var(--t-cap2);font-weight:var(--w-semi);margin-top:6px}
 text.lbl .sig{font-size:.86em;font-weight:500;fill:#6e6e73}
 </style></head><body class="rp">
@@ -32,14 +32,15 @@ const D = __DATA__, NS = 'http://www.w3.org/2000/svg';
 const S_ = (t, a, p) => { const e = document.createElementNS(NS, t); for (const k in a) e.setAttribute(k, a[k]); if (p) p.appendChild(e); return e; };
 const H = (t, c, p, h) => { const e = document.createElement(t); if (c) e.className = c; if (h != null) e.innerHTML = h; if (p) p.appendChild(e); return e; };
 const esc = s => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;');
-const PFX = [[1e9, 'G'], [1e6, 'M'], [1e3, 'k'], [1, ''], [1e-3, 'm'], [1e-6, 'μ'], [1e-9, 'n']];
-const eng = (v, u) => { if (!isFinite(v)) return '-'; const a = Math.abs(v), T = '\u00a0'; if (a < 1e-12) return '0' + T + u; let r = null; for (const [f, p] of PFX) if (a >= f * (u === 'V' && f === 1 ? 0.0995 : 0.9995)) { /* 0.7 V as books write it, not 700 mV */ r = (+(v / f).toPrecision(4)) + T + p + u; break; }
+const PFX = [[1e12, 'T'], [1e9, 'G'], [1e6, 'M'], [1e3, 'k'], [1, ''], [1e-3, 'm'], [1e-6, 'μ'], [1e-9, 'n'], [1e-12, 'p'], [1e-15, 'f'], [1e-18, 'a']];
+const eng = (v, u) => { if (!isFinite(v)) return '-'; const a = Math.abs(v), T = '\u00a0'; if (a < (u === 'V' || u === 'A' || !u ? 1e-12 : 1e-21)) return '0' + T + u; /* 20 fF is not 0 F (2026-12-01) */ let r = null; for (const [f, p] of PFX) if (a >= f * (u === 'V' && f === 1 ? 0.0995 : 0.9995)) { /* 0.7 V as books write it, not 700 mV */ r = (+(v / f).toPrecision(4)) + T + p + u; break; }
   return (r || v.toExponential(2) + T + u).replace(/^-/, '\u2212'); };
 // ---------------------------------------------------------------- symbols set as a textbook sets them (2026-11-29): the quantity in serif italic,
 // its subscript smaller and lowered, digits and units upright, a true minus sign, a thin space between number and unit
 const GK = {alpha: 'α', beta: 'β', gamma: 'γ', delta: 'δ', pi: 'π', mu: 'μ', omega: 'ω', Omega: 'Ω', tau: 'τ', theta: 'θ', phi: 'φ', lambda: 'λ'};
 function symParse(s){ s = String(s == null ? '' : s).trim().replace(/\\?(alpha|beta|gamma|delta|pi|mu|omega|Omega|tau|theta|phi|lambda)\b/g, (m, g) => GK[g]);
-  const m = s.match(/^([A-Za-zα-ωΑ-Ω])_\{?([A-Za-z0-9α-ωΑ-Ω,]+)\}?$/) || s.match(/^([VIRvigr])([A-Za-z0-9α-ω]{1,3})$/) || s.match(/^([A-Za-z])(\d{1,2})$/);   // L1, C2: any letter with its number
+  const m = s.match(/^([A-Za-zα-ωΑ-Ω])_\{?([A-Za-z0-9α-ωΑ-Ω,]+)\}?$/) || s.match(/^([VIRvigr])([A-Za-z0-9α-ω]{1,3})$/) || s.match(/^([A-Za-z])(\d{1,2})$/)   // L1, C2: any letter with its number
+    || (!/^(GND|CLK|CLR)$/.test(s) && s.match(/^([CLG])([A-Z0-9]{1,3})$/));                              // CGS, GM: a netlist name of a capacitor, an inductor, a transconductance
   if (m) return {b: m[1], s: m[2]};
   return /^[A-Za-zα-ωΑ-Ω]$/.test(s) ? {b: s, s: ''} : null; }
 const UPRIGHT = new Set(['sat', 'max', 'min', 'on', 'off', 'th', 'eq', 'in', 'out', 'forced', 'avg', 'rms', 'pp', 'ref']);   // word-like subscripts stay upright, as on the graph page
@@ -220,7 +221,7 @@ D.figs.forEach(F => {
       if (zoomed) { const s = (F.page_w / (zx1 - zx0)); inner.style.width = W_ * s + 'px'; inner.style.transform = 'translate(' + (-zx0 / F.page_w * W_ * s) + 'px,' + (-zy0 / F.page_h * W_ * s * F.page_h / F.page_w * 1) + 'px)'; sheet.style.height = (W_ * (zy1 - zy0) / (zx1 - zx0)) + 'px'; }
       else { inner.style.width = '100%'; inner.style.transform = ''; sheet.style.height = ''; } sizeLabels(); }
     const zb = H('button', 'btn small float', null, '쪽 전체 보기'); zb.style.cssText = 'position:absolute;right:10px;top:10px;z-index:3';
-    sheet.appendChild(zb); zb.onclick = () => { zoomed = !zoomed; zb.textContent = zoomed ? '쪽 전체 보기' : '그림 확대'; fit(); };
+    sheet.appendChild(zb); zb.onclick = () => { zoomed = !zoomed; zb.textContent = zoomed ? '쪽 전체 보기' : '그림 확대'; fit(); pinned(); };
     window.addEventListener('resize', fit); img.addEventListener('load', fit); setTimeout(fit, 0);
     const cz = x => x == null ? null : C(x[0], x[1]);
     const fmtV = (x, u, ac) => { const z = cz(x); if (!z) return '-'; return ac ? eng(cabs(z), u) + ' ∠' + (Math.atan2(z.im, z.re) * 180 / Math.PI).toFixed(0) + '°' : eng(z.re, u); };
@@ -273,6 +274,7 @@ D.figs.forEach(F => {
       return R; }
     const between = (arr, x, wrap) => { const i = Math.max(0, Math.min(arr.length - 1, Math.floor(x))); return mix(arr[i], arr[i + 1], x - i, wrap); };
     F.circuits.forEach(c => { c.wrapq = {};
+      [].concat(c.printed || [], c.asked || []).forEach(a => { if (a && /\//.test(a.symbol || '') && (a.unit === 'V' || a.unit === 'A')) a.unit = ''; });
       [].concat(c.printed || [], c.asked || [], (c.plan && c.plan.watch) || [], ((c.plan && c.plan.plots) || []).flatMap(q => q.y)).forEach(a => { if (a && a.unit === '\u00b0' && a.qi != null) c.wrapq[a.qi] = 1; });
       c.knobs.forEach(k => { k.xs = k.values.map(v => k.log ? Math.log10(Math.abs(v)) : v); }); });
     // a slider runs from 0 to 1000 evenly over the control's range (its logarithm when the control is logarithmic); the computed
@@ -298,13 +300,24 @@ D.figs.forEach(F => {
         const fl = c.i_floor || 1e-12, z0 = v => v < fl ? 0 : v;
         const magA = R.flow.map(f => f ? Math.min(z0(cabs(cz(f))), X.fAll) : 0), fmaxA = X.fAll;
         const magD = Dc ? Dc.flow.map(f => f ? Math.min(z0(Math.abs(cz(f).re)), X.fAllD) : 0) : null, fmaxD = Dc ? X.fAllD : 1;
+        // (2026-12-01) Two things about what is shown.
+        // A current was drawn only above 1/500 of the largest one, so the input of a stage with a large current gain (1 A against
+        // 6370 A at the output) lay dark. Now everything above the circuit's own floor and 1/50000 of the largest is drawn; a
+        // small current runs slowly, it does not vanish.
+        // A signal-only (AC) circuit showed its current swinging back and forth: true for the charge, but hard to read, and not
+        // what a phasor figure draws. It now runs one way, as the arrows of such a figure do: the way it flows at the moment
+        // the largest current of the circuit peaks; a current a quarter cycle away from that one (a capacitor against a
+        // resistor) takes the way of its own peak. Speed is the size.
+        const SHOWN = 2e-5, lead = R.flow.reduce((b, f) => { const z = cz(f); return z && cabs(z) > b.m ? {m: cabs(z), z} : b; }, {m: 0, z: null});
+        const th = lead.z ? Math.atan2(lead.z.im, lead.z.re) : 0;
+        const acDir = z => { const re = z.re * Math.cos(th) + z.im * Math.sin(th), im = z.im * Math.cos(th) - z.re * Math.sin(th), m = Math.hypot(re, im) || 1; return Math.abs(re) / m > 0.17 ? (re < 0 ? -1 : 1) : (im < 0 ? -1 : 1); };
         X.dyn = R.flow.map((f, k) => { const mA = magA[k] / fmaxA, za = cz(f) || C(0), ph = Math.atan2(za.im, za.re);
           let d;
-          if (Dc && magD[k] / fmaxD > 2e-3) { const mD = magD[k] / fmaxD, zd = cz(Dc.flow[k]) || C(0);
+          if (Dc && magD[k] / fmaxD > SHOWN) { const mD = magD[k] / fmaxD, zd = cz(Dc.flow[k]) || C(0);
             // the total current i = I + i_signal: the dots drift with the DC current and speed up and slow down with the signal
             d = {vis: true, m: mD, speed: (F.W / 14) * (0.35 + 1.4 * Math.sqrt(mD)), dir: Math.sign(zd.re) || 1, mod: Math.min(.85, .6 * mA / Math.max(mD, .2)), ph, osc: false}; }
-          else if (ac && mA > 2e-3) d = {vis: true, m: mA, speed: 0, dir: 1, amp: sw * 6 * Math.sqrt(mA), ph, osc: true};          // signal only: back and forth
-          else if (!ac && mA > 2e-3) d = {vis: true, m: mA, speed: (F.W / 14) * (0.35 + 1.4 * Math.sqrt(mA)), dir: Math.sign(za.re) || 1, mod: 0, ph: 0, osc: false};
+          else if (ac && mA > SHOWN) d = {vis: true, m: mA, speed: (F.W / 14) * (0.35 + 1.4 * Math.sqrt(mA)), dir: acDir(za), mod: 0, ph: 0, osc: false};   // signal only: its reference direction
+          else if (!ac && mA > SHOWN) d = {vis: true, m: mA, speed: (F.W / 14) * (0.35 + 1.4 * Math.sqrt(mA)), dir: Math.sign(za.re) || 1, mod: 0, ph: 0, osc: false};
           else d = {vis: false, m: 0, speed: 0, dir: 1, osc: false, mod: 0, ph: 0};
           d.vis = d.vis && showFlow.on; X.flow[k].style.opacity = d.vis ? .95 : 0; X.flow[k].style.strokeWidth = inW; return d; });
         chain(X);
@@ -333,9 +346,9 @@ D.figs.forEach(F => {
       F.circuits.forEach((c, ci) => { const R = scen(ci), el = panel.querySelector('[data-k="askd' + ci + '"]'); if (!el) return;
         el.innerHTML = '묻는 값: ' + c.asked.map(a => { const qv = qOf(R, a); return symHTML(a.symbol) + ' = ' + (qv !== undefined ? fmtQ(qv, a.unit, c.ac) : /\//.test(a.symbol) ? ratio(a.value) : fmtV(a.value, unitOf(a.symbol), c.ac)); }).join(', '); });
       F.circuits.forEach((c, ci) => { if (!planned(c)) return; const R = scen(ci), st = state[ci];
-        c.knobs.forEach((k, ki) => { const el = panel.querySelector('[data-rg="' + ci + '_' + ki + '"]'); if (!el) return; const lb = k.regions[st.k === ki ? Math.round(st.s) : k.mid]; el.innerHTML = lb ? '<span class="rg">' + esc(lb) + '</span>' : ''; });
+        c.knobs.forEach((k, ki) => { const el = panel.querySelector('[data-rg="' + ci + '_' + ki + '"]'); if (!el) return; const lb = k.regions[st.k === ki ? Math.round(st.s) : k.mid]; el.innerHTML = lb ? '<span class="rg">' + MT.html(lb) + '</span>' : ''; });
         c.plan.plots.forEach((p, pi) => { const sv = panel.querySelector('[data-plot="' + ci + '_' + pi + '"]'), at = st.k === p.k ? st.s : st.k == null ? c.knobs[p.k].mid : null; if (sv) drawPlot(sv, c, p, at);
-          const pv = panel.querySelector('[data-pv="' + ci + '_' + pi + '"]'); if (pv) pv.innerHTML = p.y.map((y, i) => '<span style="white-space:nowrap;margin-right:10px"><i style="background:' + PLOTC[i % 3] + '"></i>' + symHTML(y.symbol) + ' = ' + planQ(c, R, y) + '</span>').join(''); });
+          const pv = panel.querySelector('[data-pv="' + ci + '_' + pi + '"]'); if (pv) pv.innerHTML = p.y.map((y, i) => '<span style="white-space:nowrap;margin-right:10px"><i class="dot" style="background:' + PLOTC[i % 3] + '"></i>' + symHTML(y.symbol) + ' = ' + planQ(c, R, y) + '</span>').join(''); });
         const w = panel.querySelector('[data-k="watch' + ci + '"]'); if (w) w.innerHTML = c.plan.watch.map(a => symHTML(a.symbol) + ' = ' + planQ(c, R, a)).join(', '); });
     }
     // the dots run on as one stream: each wire starts its dot pattern where the wire before it left off (a distance measured along the
@@ -361,6 +374,10 @@ D.figs.forEach(F => {
     function chip(g, x, y, sym, val){ const t = S_('text', {x, y, class: 'chip', 'font-size': '1em', fill: '#1d1d1f', 'dominant-baseline': 'middle'}, g);
       setLabel(t, sym, val); let b; try { b = t.getBBox(); } catch (e) { b = null; }
       if (!b || !b.width) b = {x, y: y - 8, width: (String(sym || '') + String(val || '')).length * 7, height: 16};
+      // (2026-12-01) a chip beside a terminal at the figure's edge ran out of the picture ("I_o/I_i = 6370 ∠-9"): it is moved back
+      // inside what is shown (the enlarged figure, or the whole page)
+      { const p0 = b.height * .32, lo = (zoomed ? zx0 / F.page_w : 0) * F.W + p0 * 1.6, hi = (zoomed ? zx1 / F.page_w : 1) * F.W - p0 * 1.6;
+        const dx = b.x + b.width > hi ? hi - (b.x + b.width) : b.x < lo ? lo - b.x : 0; if (dx) { t.setAttribute('x', x + dx); b = {x: b.x + dx, y: b.y, width: b.width, height: b.height}; } }
       const pd = b.height * .32, r = S_('rect', {x: b.x - pd, y: b.y - pd * .7, width: b.width + 2 * pd, height: b.height + 1.4 * pd, rx: pd * 1.2, fill: '#fff', 'fill-opacity': .94, stroke: '#c7ccd3', 'stroke-width': Math.max(1, ink * .18)}, null);
       g.insertBefore(r, t); return t; }
     // (2026-12-01) a curve of the interaction plan: the control's values on x (logarithmic when the control is), measured values on y,
@@ -434,7 +451,7 @@ D.figs.forEach(F => {
       // what the page does not give, said where a student reads the values (2026-11-29): stand-in values and added example sources
       const sv = given.filter(g => g.assumed && !g.added), ad = given.filter(g => g.added);
       // a netlist value as a book prints it: 25.33m of an inductor is 25.33 mH, 1u of a capacitor 1 μF (it was shown as typed in the netlist)
-      const SUF = {t: 1e12, g: 1e9, meg: 1e6, k: 1e3, m: 1e-3, u: 1e-6, n: 1e-9, p: 1e-12, f: 1e-15}, UNITOF = {R: 'Ω', C: 'F', L: 'H', V: 'V', I: 'A'};
+      const SUF = {t: 1e12, g: 1e9, meg: 1e6, k: 1e3, m: 1e-3, u: 1e-6, n: 1e-9, p: 1e-12, f: 1e-15}, UNITOF = {R: 'Ω', C: 'F', L: 'H', V: 'V', I: 'A', G: 'S'};
       const NUMTK = /^[-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?(?:meg|[tgkmunpf])?[a-z]*$/i;
       const bookVal = g => { const tks = g.text.split(/\s+/), dc = /dc\s+(\S+)/i.exec(g.text), tk = dc ? dc[1] : tks.filter(x => NUMTK.test(x)).pop() || tks.slice(-1)[0], m = /^([-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?)(meg|[tgkmunpf])?[a-z]*$/i.exec(tk), u = UNITOF[g.name[0].toUpperCase()];
         return m && u ? eng(parseFloat(m[1]) * (m[2] ? SUF[m[2].toLowerCase()] : 1), u) : esc(tk); };
@@ -452,7 +469,7 @@ D.figs.forEach(F => {
     });
     h += '<label class="row-toggle"><span>전류 흐름 보기</span><span class="switch"><input type="checkbox" data-k="fl"' + (showFlow.on ? ' checked' : '') + '><span></span></span></label><label class="row-toggle"><span>전압 색 보기</span><span class="switch"><input type="checkbox" data-k="vv" checked><span></span></span></label><label class="row-toggle"><span>모든 값 그림에 쓰기</span><span class="switch"><input type="checkbox" data-k="all"><span></span></span></label>';
     h += '<div class="vscale" aria-hidden="true"><span>낮음</span><i></i><span>높음</span></div>';
-    h += '<div class="note">선 안의 밝은 줄이 전류가 흐르는 방향으로 움직여요. 빠를수록 전류가 커요. 선을 가리키면 그 마디가 진해지고 전압과 전류가 떠요. ' + (F.circuits.some(c => c.dc) ? '전원이 함께 그려진 회로는 색과 숫자가 직류 값이고, 물결표(~) 뒤 숫자는 신호원 크기를 1로 둘 때의 신호 크기예요. 흐름은 직류 방향으로 가면서 신호만큼 빨라졌다 느려져요. ' : '') + (F.circuits.some(c => c.ac && !c.dc) ? '소신호만 그린 회로에서는 숫자가 신호의 크기이고, 흐름이 앞뒤로 흔들리는 폭이 신호 전류의 크기예요. ' : '') + '선 뒤의 색은 전압이에요. 접지가 회색이고, 노랑에서 주황으로 갈수록 높고, 파랑은 접지보다 낮아요. 값은 책이 준 소자 값으로 계산했어요. ' + esc(F.checked) + '</div>';
+    h += '<div class="note">선 안의 밝은 줄이 전류가 흐르는 방향으로 움직여요. 빠를수록 전류가 커요. 선을 가리키면 그 마디가 진해지고 전압과 전류가 떠요. ' + (F.circuits.some(c => c.dc) ? '전원이 함께 그려진 회로는 색과 숫자가 직류 값이고, 물결표(~) 뒤 숫자는 신호원 크기를 1로 둘 때의 신호 크기예요. 흐름은 직류 방향으로 가면서 신호만큼 빨라졌다 느려져요. ' : '') + (F.circuits.some(c => c.ac && !c.dc) ? '교류(소신호)만 그린 회로에서는 숫자가 신호의 크기예요. 실제 전류는 주기마다 방향이 바뀌지만, 여기서는 책의 화살표처럼 한 방향으로 그렸어요. ' : '') + '선 뒤의 색은 전압이에요. 접지가 회색이고, 노랑에서 주황으로 갈수록 높고, 파랑은 접지보다 낮아요. 값은 책이 준 소자 값으로 계산했어요. ' + esc(F.checked) + '</div>';
     const general = F.circuits.some(c => c.knobs.some(k => !k.plan));
     if (general) { h += '<details style="margin-top:8px"><summary class="mut">값 바꿔 보기</summary>';
       F.circuits.forEach((c, ci) => c.knobs.forEach((k, ki) => { if (!k.plan) h += knobRow(ci, k, ki); }));
