@@ -407,9 +407,11 @@ def run_job(J, key):
                             parts = [p for p in A_.get('parts') or [] if isinstance(p, dict) and p.get('type') not in ('label', 'annotation', 'not_a_part', 'node_marker')]
                             ls = ['종류: %s, 소자 %d개' % (kind_ko, len(parts))]
                             ls += ['%s: %s %s' % (p.get('tag'), p.get('type'), p.get('value') or '') for p in parts[:14]]
+                        if info.get('repaired'):                                 # (2026-12-01) the second reading of the repair loop
+                            ls = ['처음 읽은 답으로는 그림이 열리지 않아, 측정 결과를 보여 주고 한 번 고쳐 쓰게 했습니다: %s' % ' / '.join(str(x).split('\n')[0][:160] for x in info['repaired'][:3])] + ls
                         if sk:
                             ls = [sk['line']] + ls
-                        set_step(J, 'cread', 'done', usd=info['usd'] + sk.get('usd', 0.0), seconds=info['seconds'] + sk.get('seconds', 0.0), lines=ls,
+                        set_step(J, 'cread', 'done', usd=info['usd'] + info.get('before_usd', 0.0) + sk.get('usd', 0.0), seconds=info['seconds'] + sk.get('seconds', 0.0), lines=ls,
                                  images=([rel(J, sk['image'])] if sk.get('image') else []) + [rel(J, info['tagged'])])
                         set_step(J, 'csolve', 'running')
                     elif step == 'solve':
@@ -438,7 +440,8 @@ def run_job(J, key):
             # CIRCUIT_STROKES=off in the environment turns it off.
             out = CSP.run_figure(key, os.path.join(doc_dir(J['doc']), 'doc.pdf'), J['page'], J['rect'], d, 'circ', ctell,
                                  strokes=None if os.environ.get('CIRCUIT_STROKES', 'choose') == 'off' else 'choose',   # SPICE route (2026-11-28)
-                                 plan=None if os.environ.get('CIRCUIT_PLAN', 'ask') == 'off' else 'ask')   # (2026-12-01) the interaction plan; CIRCUIT_PLAN=off turns it off
+                                 plan=None if os.environ.get('CIRCUIT_PLAN', 'ask') == 'off' else 'ask',
+                                 repair=os.environ.get('CIRCUIT_REPAIR', 'off') == 'on')        # (2026-12-01) a failed reading is written once more with what was measured. (2026-12-02) Off unless CIRCUIT_REPAIR=on: it has not had its paid test yet   # (2026-12-01) the interaction plan; CIRCUIT_PLAN=off turns it off
             io.open(os.path.join(d, 'circ_record.json'), 'w', encoding='utf-8').write(json.dumps(out['record'], ensure_ascii=False, indent=1, default=str))
             for k in ('csolve', 'ccheck'):
                 st = next(s for s in J['steps'] if s['key'] == k)

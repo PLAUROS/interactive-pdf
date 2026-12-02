@@ -54,36 +54,94 @@ def _cut(ids, links, cost, src, dst):
     return [i for i in ids if ('i', i) in A and ('o', i) in B]
 
 
+def _break(segs, links, at, t):
+    """(2026-12-02) One stroke that carries two terminals of the same part on different nodes is broken between them: the ink
+    between a part's own terminals is the part, not wire. A diode drawn with the wire running through its triangle is traced as
+    one stroke from the anode's wire to the cathode's; the cut below works between strokes and could only give up there ("pins of
+    different nodes on one stroke"), the two nodes kept one colour and the check call refused a right reading (채점대: 3 of the 9
+    right readings that stayed locked). at: [(stroke id, node, xy, part)]. Returns (segs', links', the spans taken out, report)."""
+    byid = {s['id']: s for s in segs}; on = {}
+    for sid, node, xy, part in at:
+        if part:
+            on.setdefault(sid, []).append((node, xy, part))
+    out = list(segs); links = list(links); spans = []; report = []; nxt = max([s['id'] for s in segs] + [0]) + 1
+    for sid, ps in on.items():
+        s = byid[sid]; x0, y0, x1, y1 = s['p']; dx, dy = x1 - x0, y1 - y0; L = float(np.hypot(dx, dy))
+        if L < 1.0 or len({n for n, _, _ in ps}) < 2:
+            continue
+        ps = sorted(((((xy[0] - x0) * dx + (xy[1] - y0) * dy) / (L * L), node, part) for node, xy, part in ps), key=lambda v: v[0])
+        ps = [(min(1.0, max(0.0, u)), node, part) for u, node, part in ps]
+        gaps = [(a[0], b[0]) for a, b in zip(ps, ps[1:]) if a[1] != b[1] and a[2] == b[2] and (b[0] - a[0]) * L >= 1.0]
+        if not gaps:
+            continue
+        edges = [0.0] + [v for g in gaps for v in g] + [1.0]                    # kept pieces: edges[0..1], edges[2..3], ...
+        pieces = []
+        for k in range(0, len(edges), 2):
+            a, b = edges[k], edges[k + 1]
+            if (b - a) * L >= 1.0:
+                pieces.append(dict(s, id=nxt, p=(x0 + a * dx, y0 + a * dy, x0 + b * dx, y0 + b * dy))); nxt += 1
+        out = [q for q in out if q['id'] != sid] + pieces
+        new_links = []
+        for a, b in links:                                                      # what was joined to the stroke is joined to the piece it touches
+            if sid not in (a, b):
+                new_links.append((a, b)); continue
+            other = b if a == sid else a
+            if other == sid or other not in byid:
+                continue
+            op = byid[other]['p']
+            near = lambda pc: min(seg_dist(op[0], op[1], pc['p']), seg_dist(op[2], op[3], pc['p']), seg_dist(pc['p'][0], pc['p'][1], op), seg_dist(pc['p'][2], pc['p'][3], op))
+            best = min(pieces, key=near) if pieces else None
+            if best is not None and near(best) <= 2 * t + 4:
+                new_links.append((best['id'], other))
+        links = new_links
+        for a, b in gaps:
+            spans.append((x0 + a * dx, y0 + a * dy, x0 + b * dx, y0 + b * dy))
+        report.append({'net': s['net'], 'stroke': sid, 'broken_between': sorted({p for _, _, p in ps}), 'px': round(sum((b - a) * L for a, b in gaps), 1)})
+        for pc in pieces:
+            byid[pc['id']] = pc
+    return out, links, spans, report
+
+
 def split(R, pins):
-    """R: circuit_cv.read output (with 'links'); pins: [{'xy': (x, y), 'node': name, 'nets': the nets named for that node}] from the
-    reading. Returns (R', report): R' with the cut strokes left out of 'segs', the pieces of a cut net named after it (n7a, n7b,
-    ...), and 'pins_on': [(net the pin sits on or None, node)] per pin that found a stroke."""
+    """R: circuit_cv.read output (with 'links'); pins: [{'xy': (x, y), 'node': name, 'nets': the nets named for that node, 'part':
+    the part the pin belongs to when the figure draws it}] from the reading. Returns (R', report): R' with the cut strokes left
+    out of 'segs', the pieces of a cut net named after it (n7a, n7b, ...), and 'pins_on': [(net the pin sits on or None, node)]
+    per pin that found a stroke."""
     t = R.get('stroke') or 2; reach = 4 * t + 10
-    segs = R['segs']; byid = {s['id']: s for s in segs}
+    segs = R['segs']
     links = [tuple(l) for l in R.get('links') or []]
-    at = []
-    for q in pins:
-        nn = q.get('nets') or q.get('net')
-        sid = snap(segs, q['xy'], 3 * reach if nn else reach, nn)
-        if sid is not None and nn:                                              # the pin sits on another net's stroke and the named ones are
-            u = snap(segs, q['xy'], t + 2)                                      # clearly farther: the position wins (2026-11-29, a switch's
-            if u is not None and byid[u]['net'] != byid[sid]['net']:            # pin on the box's edge was put on a ground wire 60 px away
-                du = seg_dist(q['xy'][0], q['xy'][1], byid[u]['p'])             # because the reading named the ground's nets)
-                dn = seg_dist(q['xy'][0], q['xy'][1], byid[sid]['p'])
-                if dn - du > 2 * t + 4:
-                    sid = u
-        if sid is None and nn:                                                  # the named nets are nowhere near: the position wins (a
-            sid = snap(segs, q['xy'], reach)                                    # reading gave a drain the output's nets, but the drain lead
+
+    def locate(segs):
+        byid = {s['id']: s for s in segs}; at = []
+        for q in pins:
+            nn = q.get('nets') or q.get('net')
+            sid = snap(segs, q['xy'], 3 * reach if nn else reach, nn)
+            if sid is not None and nn:                                          # the pin sits on another net's stroke and the named ones are
+                u = snap(segs, q['xy'], t + 2)                                  # clearly farther: the position wins (2026-11-29, a switch's
+                if u is not None and byid[u]['net'] != byid[sid]['net']:        # pin on the box's edge was put on a ground wire 60 px away
+                    du = seg_dist(q['xy'][0], q['xy'][1], byid[u]['p'])         # because the reading named the ground's nets)
+                    dn = seg_dist(q['xy'][0], q['xy'][1], byid[sid]['p'])
+                    if dn - du > 2 * t + 4:
+                        sid = u
+            if sid is None and nn:                                              # the named nets are nowhere near: the position wins (a
+                sid = snap(segs, q['xy'], reach)                                # reading gave a drain the output's nets, but the drain lead
                                                                                 # was traced into the ground net, 2026-11-29)
-        if sid is not None:
-            at.append((sid, q['node']))
+            if sid is not None:
+                at.append((sid, q['node'], q['xy'], q.get('part')))
+        return at
+    at = locate(segs)
+    segs, links, spans, broken = _break(segs, links, at, t)
+    if broken:
+        at = locate(segs)                                                       # the pins found again on the pieces
+    at = [(sid, node) for sid, node, _, _ in at]
+    byid = {s['id']: s for s in segs}
     cost = {s['id']: max(float(np.hypot(s['p'][2] - s['p'][0], s['p'][3] - s['p'][1])), 1.0) for s in segs}
     for sid, _ in at:
         cost[sid] = 1e9                                                         # a pin's own stroke is a wire
     nets = {}
     for s in segs:
         nets.setdefault(s['net'], []).append(s['id'])
-    removed, report = set(), []
+    removed, report = set(), list(broken)
     for net, ids in nets.items():
         groups = {}
         for sid, node in at:
@@ -128,7 +186,7 @@ def split(R, pins):
         nn.setdefault(s['net'], []).append(s['id'])
     links2 = [(newid[a], newid[b]) for a, b in links if a in newid and b in newid]
     pinned_to = [(names[find(sid)] if sid in kid else None, node) for sid, node in at]
-    return dict(R, segs=out, nets=nn, links=links2, cut=[byid[i]['p'] for i in sorted(removed)], pins_on=pinned_to), report
+    return dict(R, segs=out, nets=nn, links=links2, cut=[byid[i]['p'] for i in sorted(removed)] + [tuple(round(v, 1) for v in sp) for sp in spans], pins_on=pinned_to), report
 
 
 def _move(R2, entries):
@@ -165,11 +223,13 @@ def split_tables(R, entries):
     import re
     pins = []
     for ci, (tbl, ps) in enumerate(entries):
-        for nd, xy in ps:
+        for row in ps:
+            nd, xy = row[0], row[1]; part = row[2] if len(row) > 2 else None    # (2026-12-02) the part a drawn terminal belongs to
             if not (isinstance(xy, (list, tuple)) and len(xy) == 2 and all(isinstance(v, (int, float)) for v in xy)):
                 continue
             v = tbl.get(nd); nets = v if isinstance(v, list) else ([v] if v else [])
-            pins.append({'xy': (float(xy[0]), float(xy[1])), 'node': '%d:%s' % (ci, nd), 'nets': [str(n) for n in nets]})
+            pins.append({'xy': (float(xy[0]), float(xy[1])), 'node': '%d:%s' % (ci, nd), 'nets': [str(n) for n in nets],
+                         'part': '%d:%s' % (ci, part) if part else None})
     if not pins:
         return R, []
     R2, rep = split(R, pins)

@@ -250,10 +250,58 @@ Rules:
 - Copy values as printed; do not compute answers.'''
 
 
-def read_call(key, shown, tagged, page_png):
+# (2026-12-01) The repair loop. Until now a reading that failed locked the figure, and each new kind of failure was answered with
+# one more sentence in READ_PROMPT (a resistor must not be named S1; ...). Instead: the answer is used, the program measures (does
+# ngspice solve it, what does the independent check of the drawing say, do the printed values come out), and when the figure would
+# not open the model gets its own answer back with what was measured and writes it once more. The second answer goes through the
+# same measurements; nothing is accepted on the model's word. One retry at most, and only for a figure that would stay closed.
+REPAIR_NOTE = '''
+
+You answered this once already. Your earlier answer was:
+%s
+
+A program used that answer, and this is what it measured:
+%s
+
+Answer again with the whole JSON, corrected where these measurements show the earlier answer to be wrong. Keep everything that was right. Keep every value as the figure prints it: a printed value is never changed to make a number agree.'''
+
+
+def read_call(key, shown, tagged, page_png, earlier=None, problems=None):
     import pipeline2 as P2
     imgs = [shown, tagged] + ([page_png] if page_png else [])
-    return P2.call(key, imgs, READ_PROMPT, 'medium', 9000)
+    prompt = READ_PROMPT
+    if earlier is not None and problems:
+        prompt += REPAIR_NOTE % (json.dumps(earlier, ensure_ascii=False), '\n'.join('- ' + str(x) for x in problems))
+    return P2.call(key, imgs, prompt, 'medium', 9000)
+
+
+def numbered(netlist):
+    """the netlist as ngspice numbers its lines (the program adds a title line first), for an error that names a line"""
+    body = [l for l in lines_of(netlist) if not l.lower().startswith(('.end', '.control', '.endc', '.op', '.ac', '.tran', '.dc', '.print', '.probe', '.plot'))
+            or l.lower().startswith('.ends')]
+    return '\n'.join('%d: %s' % (k + 1, l) for k, l in enumerate(['(title line added by the program)'] + body))
+
+
+def problems_of(kind, **x):
+    """what the measurements found, in words for the model: 'solve' (circuits ngspice could not solve), 'check' (the independent
+    check call's answer), 'printed' (printed values that do not come out)"""
+    if kind == 'solve':
+        return ['ngspice could not solve the circuit "%s": %s\nThe netlist as ngspice numbered it:\n%s' % (c.get('panel') or c.get('title_ko') or 'circuit', m['error'][:400], numbered(c.get('netlist')))
+                for c, m in x['pairs']]
+    if kind == 'check':
+        C = x['check']; out = []
+        out += ['wrong part: %s: %s' % (w.get('part'), w.get('problem')) for w in C.get('wrong_parts') or [] if isinstance(w, dict)]
+        out += ['missing part: %s' % w for w in C.get('missing_parts') or []]
+        out += ['wrong node: %s: %s' % (w.get('where'), w.get('problem')) for w in C.get('wrong_nodes') or [] if isinstance(w, dict)]
+        if C.get('polarity_right') is False:
+            out.append('a source polarity or arrow direction is wrong')
+        if C.get('note'):
+            out.append('the check\'s summary: %s' % C['note'])
+        return ['An independent check compared a drawing made from your answer with the printed figure and did not accept it. It found: ' + '; '.join(out)] if out else []
+    if kind == 'printed':
+        f = lambda v: '?' if v is None else ('%.4g' % abs(v) if isinstance(v, complex) else '%.4g' % v)
+        return ['the page prints %s = %s, but the circuit as you wrote it gives %s for the expression %s' % (b['symbol'], b['printed'], f(b['solved']), b.get('expr')) for b in x['bad']]
+    return []
 
 
 CHECK_PROMPT = '''The first image is a circuit figure cut from a lecture or textbook page, as printed. The second image is what a program read from it, drawn over the same figure: every part it read is boxed with its name, type and value ("RC 3k", "VCC 10 V", "Q1 BJT"), the wires are coloured by node (wires of one colour are one node; the ground node is black; wires left grey were not read as part of a circuit), and a part's coloured dots show which node each of its terminals is on, marked with the terminal's role: + for the plus end of a voltage source, "to" for the end a current source's arrow points to, C, B, E for a transistor's collector, base and emitter, D, G, S for a MOSFET. When the figure has several panels, each panel is a circuit of its own.
@@ -345,6 +393,19 @@ def normalize(circ):
     no current flowed (2026-11-29, Example 7.5 in the service). Its own table decides; nothing about the figure is assumed. Idempotent."""
     if circ.get('_normalized'):
         return circ
+    # (2026-12-02) SPICE2 took a bare "sin" after a source's values ("v1 1 0 ac 1 sin") and did nothing with it; ngspice stops at
+    # it. Books print such listings, and a reading that copies the page's own listing wrote it: two right readings stayed locked
+    # (채점대 AC/02125, AC/02119). The word alone goes; "sin(...)" with its numbers is a waveform and stays.
+    for key in ('netlist', 'explore_netlist'):
+        if isinstance(circ.get(key), str) and re.search(r'\bsin\b', circ[key], re.I):
+            out = []
+            for s in circ[key].split('\n'):
+                tok = s.split()
+                if tok and tok[0][0].lower() in 'vi':
+                    tok = [w for k, w in enumerate(tok) if not (k >= 3 and w.lower() == 'sin' and not (k + 1 < len(tok) and tok[k + 1].startswith('(')))]
+                    s = ' '.join(tok)
+                out.append(s)
+            circ[key] = '\n'.join(out)
     subckt_calls(circ)
     # (2026-11-30) a net the table lists under several nodes is one traced net that holds several nodes (an op-amp triangle traced as
     # wire joins its inputs and output); it names none of them, and the split by pins separates it. Renaming it to the last of them
@@ -571,6 +632,9 @@ def draw(im, R, circuits, path):
     # first, the part's box only as a fallback). The drawing had its own placement from the boxes, so a battery's "+" was drawn on its
     # ground side while the reading had it right, and the check call failed a right reading (99b40a4e2a16, "VBB read reversed").
     import circuit_flow as FL
+    # (2026-12-02) the names are written after all the pin dots, and around them: a dot drawn over "R2 2" hid the value and the
+    # check call refused a right reading for "no value" (채점대 DC/00242)
+    labels = []
     for ci, c in enumerate(circuits):
         tags = {str(k).lower(): v for k, v in (c.get('parts') or {}).items()}
         assumed = {str(x.get('element')).lower() for x in c.get('assumed') or [] if isinstance(x, dict)}
@@ -580,16 +644,19 @@ def draw(im, R, circuits, path):
             pts = [((q[0], q[1]), q[2], q[3]) for q in (places.get(e['name'].lower()) or {}).get('pins') or [] if q and shown_pin(e, q[2])]
             if b:
                 x0, y0, x1, y1 = [int(v) for v in b['box']]; cv2.rectangle(o, (x0 - 2, y0 - 2), (x1 + 2, y1 + 2), (40, 40, 40), 1)
-                text(lab, x0, y0 - 5)
+                labels.append((lab, x0, y0 - 5))
             elif pts:                                                            # not boxed: a small square where its pins are
                 mx = sum(q[0][0] for q in pts) / len(pts); my = sum(q[0][1] for q in pts) / len(pts); h = th + 6
                 gone = [nd for nd, q in zip(e['nodes'], (places.get(e['name'].lower()) or {}).get('pins') or []) if not q]
                 extra = ' (other end: %s)' % ('ground' if gone[0] == '0' else gone[0]) if len(pts) == 1 and gone else ''
                 if len(pts) == 1:
                     cv2.rectangle(o, (int(mx - h), int(my - h)), (int(mx + h), int(my + h)), (40, 40, 40), 2)
-                text(lab + extra, mx + h + 3, min(q[0][1] for q in pts) - h - 3)
+                labels.append((lab + extra, mx + h + 3, min(q[0][1] for q in pts) - h - 3))
             for xy, pin, nd in pts:
-                dot(xy, pin, col(nd))
+                dot(xy, pin, col(nd)); r_ = th + 5
+                placed.append((xy[0] - r_, xy[1] - r_, xy[0] + r_, xy[1] + r_))
+    for lab, x, y in labels:
+        text(lab, x, y)
     cv2.imencode('.png', o)[1].tofile(path)
     return path
 
@@ -624,6 +691,8 @@ def apply_pins(R, circuits):
         if not isinstance(c.get('nodes'), dict):
             c['nodes'] = tbl = {}
         P = {str(k).lower(): v for k, v in (c.get('pins') or {}).items()} if isinstance(c.get('pins'), dict) else {}
+        keys = {str(k).lower(): k for k in (c.get('pins') or {})} if isinstance(c.get('pins'), dict) else {}
+        added = {str(a.get('element')).lower() for a in c.get('added') or [] if isinstance(a, dict)}
         pins = []
         for e in parse(c.get('netlist')):
             for nd in e['nodes']:
@@ -632,9 +701,32 @@ def apply_pins(R, circuits):
             pos = P.get(e['name'].lower())
             if isinstance(pos, list):
                 nds = e['nodes'] + ([t.lower() for t in e['rest'].split()[:2]] if e['letter'] in 'EG' else [])   # (2026-11-30) an op-amp
-                pins += [(nd, xy) for nd, xy in zip(nds, pos)]                  # written as E: its two input pins count too
+                if len(e['nodes']) == 2 and len(pos) == 2 and _turned(R, tbl, e['nodes'], pos):
+                    pos = [pos[1], pos[0]]; c['pins'][keys[e['name'].lower()]] = pos; c.setdefault('pins_turned', []).append(e['name'])
+                # (2026-12-02) a terminal carries its part's name when the figure draws the part: the ink between a part's own
+                # terminals is the part (wire_split._break). A part the reading added (a 0 V meter set into a drawn wire) has none.
+                part = None if e['name'].lower() in added else e['name'].lower()
+                pins += [(nd, xy, part) for nd, xy in zip(nds, pos)]            # written as E: its two input pins count too
         entries.append((tbl, pins))
     return WS.split_tables(R, entries)
+
+
+def _turned(R, tbl, nodes, pos):
+    """(2026-12-02) are a two-terminal part's positions listed the other way round than its nodes? Measured, not assumed: each
+    position sits on a traced net, and the reading's own node table says which node that net is. Only when both ends disagree as
+    listed and both agree when turned. (A resistor's ends listed right-then-left made apply_pins put its right end on the left
+    node, a good wire was cut and two nodes merged in the drawing: 채점대 DC/00238.)"""
+    import wire_split as WS
+    ok = lambda xy: isinstance(xy, (list, tuple)) and len(xy) == 2 and all(isinstance(v, (int, float)) for v in xy)
+    if nodes[0] == nodes[1] or not (ok(pos[0]) and ok(pos[1])):
+        return False
+    byid = {s['id']: s for s in R['segs']}; reach = 4 * (R.get('stroke') or 2) + 10; own = []
+    for xy in pos:
+        sid = WS.snap(R['segs'], xy, reach)
+        net = str(byid[sid]['net']) if sid is not None else None
+        own.append({str(nd) for nd, nets in tbl.items() if net is not None and net in [str(n) for n in (nets if isinstance(nets, list) else [nets])]})
+    a, b = nodes
+    return a not in own[0] and b not in own[1] and b in own[0] and a in own[1]
 
 
 def logic_bodies(im, R, logic_parts):
@@ -782,7 +874,7 @@ def pinned_strokes(R0, drop, circuits):
     return sorted(out)
 
 
-def run_figure(key, pdf, page_no, rect, out, name, tell=lambda step, **info: None, strokes=None, plan=None):
+def run_figure(key, pdf, page_no, rect, out, name, tell=lambda step, **info: None, strokes=None, plan=None, repair=False):
     """the circuit route for one figure, as the demo service runs it; tell(step, ...) reports 'read', 'solve' and 'check'. Opens when
     the fresh check call says the reading is right, at least one circuit is computed, and no printed value that does not rest on
     a stand-in value disagrees. Logic circuits still go the gate route of circuit_route. Returns {'opened', 'reason', 'html', 'usd',
@@ -833,46 +925,73 @@ def run_figure(key, pdf, page_no, rect, out, name, tell=lambda step, **info: Non
         usd += out_['usd']; rec['logic'] = out_['record']
         r_ = res(out_['opened'], out_['reason'], out_['html'], out_.get('fallback')); r_['logic'] = True
         return r_
-    circuits = [normalize(c) for c in A.get('circuits') or [] if isinstance(c, dict) and parse(c.get('netlist'))]
-    if circuits and srec and srec['drop']:                                       # (2026-12-01) a pin sits on wire: a stroke the choice took
-        back = pinned_strokes(R0, srec['drop'], circuits)                        # out that a part's pin sits on is put back (the short lead
-        if back:                                                                 # from a battery to its ground symbol was taken for part of
-            srec['put_back'] = back                                              # the symbol, and the check failed: 99b40a4e2a16)
-        R, more = mend_wires(R, R0, srec['drop'], back, circuits)               # and wire no pin sits on, found by what the drawing cannot carry
-        if more:
-            srec['mended'] = more; srec['put_back'] = [i for i in back if i in set(R.get('put_back') or [])]   # a pinned stroke the mended wire made needless is out again
-    if circuits:
-        R, rep = apply_pins(R, circuits)
-        rec['reading'] = {k: R[k] for k in ('segs', 'nets', 'parts', 'dots', 'circles', 'stroke', 'W', 'H')}   # with what was put back or cut
-        if rep:
-            rec['split'] = {'report': rep, 'cut': R.get('cut'), 'nodes': [c.get('nodes') for c in circuits]}
-    if not circuits:
-        tell('solve', ok=False, notes=['계산할 회로가 없다고 읽었습니다: %s' % (A.get('not_computed') or A.get('kind'))])
-        return res(False, '계산할 회로가 없는 그림입니다(%s). 짚어 보기로 보여 줄 수 있습니다.' % (A.get('not_computed') or A.get('kind')), fallback='explain')
-    measured = [measure(c) for c in circuits]
-    rec['measured'] = [{k: (v if k != 'elements' else [e['line'] for e in v]) for k, v in m.items()} for m in measured]
-    good = [(c, m) for c, m in zip(circuits, measured) if m['ok']]
-    notes = ['%s: ngspice가 풀지 못함: %s' % (c.get('panel') or c.get('title_ko') or '회로', m['error'][:160]) for c, m in zip(circuits, measured) if not m['ok']]
-    if A.get('not_computed'):
-        notes.append('계산하지 않은 부분: %s' % A['not_computed'])
-    cmp = [dict(x, panel=c.get('panel')) for c, m in good for x in m['compare']]
-    tell('solve', ok=bool(good), netlist=[l for c in circuits for l in lines_of(c.get('netlist'))], ground='0', omega=None, notes=notes,
-         compare=[dict(x, solved=None if x['solved'] is None else (round(abs(x['solved']), 6) if isinstance(x['solved'], complex) else round(x['solved'], 6))) for x in cmp])
-    if not good:
-        return res(False, '읽은 회로를 ngspice가 풀지 못했습니다: %s' % '; '.join(notes)[:200])
-    drawn = draw(K.load(shown), R, circuits, os.path.join(out, name + '_reading.png'))
-    notes_ = check_notes(circuits, A.get('not_computed')); rec['check_notes'] = notes_
-    c = check_call(key, shown, drawn, notes_); usd += c['usd']; C = c['answer'] or {}; rec['check'] = C
-    if c['answer'] is None or not C.get('verdict'):                              # paid for but unread, or read with no verdict: keep what
-        rec['check_unread'] = {k: c.get(k) for k in ('raw', 'stop_reason', 'output_tokens', 'parse_error')}   # came back (2026-11-30)
-    tell('check', usd=c['usd'], seconds=c['seconds'], answer=C, drawn=drawn)
-    if C.get('verdict') != 'right':
-        return res(False, '다시 그린 회로가 검증을 통과하지 못했습니다: %s' % (C.get('note') or '이유 없음'))
-    bad = [x for x in cmp if x['match'] is False]
-    if bad:
-        return res(False, '책에 적힌 값과 계산한 값이 다릅니다: ' + ', '.join('%s (책 %s)' % (x['symbol'], x['printed']) for x in bad))
-    n_ok = sum(1 for x in cmp if x['match'])
-    checked = '다시 그린 회로를 원본과 맞춰 확인했어요.' + (' 책에 적힌 값 %d개와도 일치해요.' % n_ok if n_ok else '')
+    R_drop = R                                                                   # the reading without the dropped strokes: every attempt starts from it
+
+    def attempt(A):
+        """(2026-12-01) one answer taken through the measurements: {'ok', 'reason', 'problems', ...}. problems: what was measured, in
+        words for the model, when the figure would not open (empty when there is nothing a second answer could change)"""
+        nonlocal usd
+        R = R_drop
+        if srec:
+            srec.pop('put_back', None); srec.pop('mended', None)
+        circuits = [normalize(c) for c in A.get('circuits') or [] if isinstance(c, dict) and parse(c.get('netlist'))]
+        if circuits and srec and srec['drop']:                                       # (2026-12-01) a pin sits on wire: a stroke the choice took
+            back = pinned_strokes(R0, srec['drop'], circuits)                        # out that a part's pin sits on is put back (the short lead
+            if back:                                                                 # from a battery to its ground symbol was taken for part of
+                srec['put_back'] = back                                              # the symbol, and the check failed: 99b40a4e2a16)
+            R, more = mend_wires(R, R0, srec['drop'], back, circuits)               # and wire no pin sits on, found by what the drawing cannot carry
+            if more:
+                srec['mended'] = more; srec['put_back'] = [i for i in back if i in set(R.get('put_back') or [])]   # a pinned stroke the mended wire made needless is out again
+        if circuits:
+            R, rep = apply_pins(R, circuits)
+            rec['reading'] = {k: R[k] for k in ('segs', 'nets', 'parts', 'dots', 'circles', 'stroke', 'W', 'H')}   # with what was put back or cut
+            if rep:
+                rec['split'] = {'report': rep, 'cut': R.get('cut'), 'nodes': [c.get('nodes') for c in circuits]}
+        if not circuits:
+            tell('solve', ok=False, notes=['계산할 회로가 없다고 읽었습니다: %s' % (A.get('not_computed') or A.get('kind'))])
+            return {'ok': False, 'reason': '계산할 회로가 없는 그림입니다(%s). 짚어 보기로 보여 줄 수 있습니다.' % (A.get('not_computed') or A.get('kind')), 'fallback': 'explain', 'problems': []}
+        measured = [measure(c) for c in circuits]
+        rec['measured'] = [{k: (v if k != 'elements' else [e['line'] for e in v]) for k, v in m.items()} for m in measured]
+        good = [(c, m) for c, m in zip(circuits, measured) if m['ok']]
+        notes = ['%s: ngspice가 풀지 못함: %s' % (c.get('panel') or c.get('title_ko') or '회로', m['error'][:160]) for c, m in zip(circuits, measured) if not m['ok']]
+        if A.get('not_computed'):
+            notes.append('계산하지 않은 부분: %s' % A['not_computed'])
+        cmp = [dict(x, panel=c.get('panel')) for c, m in good for x in m['compare']]
+        tell('solve', ok=bool(good), netlist=[l for c in circuits for l in lines_of(c.get('netlist'))], ground='0', omega=None, notes=notes,
+             compare=[dict(x, solved=None if x['solved'] is None else (round(abs(x['solved']), 6) if isinstance(x['solved'], complex) else round(x['solved'], 6))) for x in cmp])
+        if not good:
+            return {'ok': False, 'reason': '읽은 회로를 ngspice가 풀지 못했습니다: %s' % '; '.join(notes)[:200], 'problems': problems_of('solve', pairs=[(c, m) for c, m in zip(circuits, measured) if not m['ok']])}
+        drawn = draw(K.load(shown), R, circuits, os.path.join(out, name + '_reading.png'))
+        notes_ = check_notes(circuits, A.get('not_computed')); rec['check_notes'] = notes_
+        c = check_call(key, shown, drawn, notes_); usd += c['usd']; C = c['answer'] or {}; rec['check'] = C
+        if c['answer'] is None or not C.get('verdict'):                              # paid for but unread, or read with no verdict: keep what
+            rec['check_unread'] = {k: c.get(k) for k in ('raw', 'stop_reason', 'output_tokens', 'parse_error')}   # came back (2026-11-30)
+        tell('check', usd=c['usd'], seconds=c['seconds'], answer=C, drawn=drawn)
+        if C.get('verdict') != 'right':
+            return {'ok': False, 'reason': '다시 그린 회로가 검증을 통과하지 못했습니다: %s' % (C.get('note') or '이유 없음'), 'problems': problems_of('check', check=C)}
+        bad = [x for x in cmp if x['match'] is False]
+        if bad:
+            return {'ok': False, 'reason': '책에 적힌 값과 계산한 값이 다릅니다: ' + ', '.join('%s (책 %s)' % (x['symbol'], x['printed']) for x in bad), 'problems': problems_of('printed', bad=bad)}
+        n_ok = sum(1 for x in cmp if x['match'])
+        checked = '다시 그린 회로를 원본과 맞춰 확인했어요.' + (' 책에 적힌 값 %d개와도 일치해요.' % n_ok if n_ok else '')
+        return {'ok': True, 'reason': checked, 'R': R, 'good': good, 'drawn': drawn}
+
+    T = attempt(A)
+    if not T['ok'] and repair and T.get('problems'):                             # written once more, with what was measured
+        first = {'reason': T['reason'], 'problems': T['problems'], 'answer_raw': rec.get('answer_raw'), 'check': rec.get('check')}
+        a2 = read_call(key, shown, tagged, pp, earlier=rec.get('answer_raw'), problems=T['problems']); usd += a2['usd']; A2 = a2['answer'] or {}
+        rec['repair'] = {'first': first, 'usd': a2['usd'], 'seconds': a2['seconds'], 'opened': False}
+        tell('read', usd=a2['usd'], seconds=a2['seconds'], answer=A2, tagged=tagged, repaired=T['problems'], before_usd=a['usd'])
+        if A2 and A2.get('kind') != 'logic' and isinstance(A2.get('circuits'), list):
+            A = A2; rec['answer'] = A2; rec['answer_raw'] = json.loads(json.dumps(A2))
+            for k in ('check', 'check_unread', 'check_notes', 'split', 'measured'):
+                rec.pop(k, None)
+            T = attempt(A2); rec['repair']['opened'] = T['ok']; rec['repair']['reason'] = T['reason']
+        else:
+            rec['repair']['unread'] = {k: a2.get(k) for k in ('raw', 'stop_reason', 'output_tokens', 'parse_error')}
+    if not T['ok']:
+        return res(False, T['reason'], fallback=T.get('fallback'))
+    R, good, drawn, checked = T['R'], T['good'], T['drawn'], T['reason']
     gc = [g[0] for g in good]
     # (2026-12-01) plan='ask': once the figure is going to open, the model says what to move and watch in each circuit
     # (circuit_plan); the page then shows those controls, curves and regions instead of a slider on every element. A plan that
